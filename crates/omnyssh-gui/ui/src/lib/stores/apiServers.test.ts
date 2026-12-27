@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { get } from 'svelte/store';
+
+// The canonical layer needs a fake Tauri store: Vitest has no runtime. A fresh
+// module per test isolates the store singleton's `interacted`.
+const backend = { get: vi.fn(), set: vi.fn(), save: vi.fn() };
+vi.mock('@tauri-apps/plugin-store', () => ({ load: vi.fn(async () => backend) }));
+
+async function fresh() {
+  vi.resetModules();
+  return (await import('./apiServers')).apiServers;
+}
+
+describe('apiServers store', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    backend.get.mockReset();
+    backend.set.mockReset().mockResolvedValue(undefined);
+    backend.save.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('adds an entry: store, mirror, and canonical write', async () => {
+    const servers = await fresh();
+    const id = servers.add({ name: 'Ops', url: 'http://localhost:8088', token: 'ntpat_x', defaultUser: 'deploy' });
+    expect(id).toBeTruthy();
+    expect(get(servers)).toHaveLength(1);
+    expect(get(servers)[0].name).toBe('Ops');
+    expect(localStorage.getItem('omnyssh-api-servers')).toContain('ntpat_x');
+    await vi.waitFor(() => {
+      expect(backend.set).toHaveBeenCalledWith('apiServers', get(servers));
+      expect(backend.save).toHaveBeenCalled();
+    });
+  });
+
+  it('updates one entry by id, leaving others untouched', async () => {
+    const servers = await fresh();
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '' });
+    servers.update(a, { name: 'A2', url: 'http://a2', token: 't1b', defaultUser: 'root' });
+    const list = get(servers);
+    expect(list.map((s) => s.name)).toEqual(['A2', 'B']);
+    expect(list[0].id).toBe(a);
+    expect(list[0].token).toBe('t1b');
+  });
+
+  it('removes one entry by id', async () => {
+    const servers = await fresh();
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '' });
+    servers.remove(a);
+    expect(get(servers).map((s) => s.name)).toEqual(['B']);
+  });
+
+  it('seeds from the localStorage mirror', async () => {
+    localStorage.setItem(
+      'omnyssh-api-servers',
+      JSON.stringify([{ id: 'x', name: 'Seed', url: 'http://s', token: 't', defaultUser: 'ops' }])
+    );
+    const servers = await fresh();
+    expect(get(servers)).toHaveLength(1);
+    expect(get(servers)[0].defaultUser).toBe('ops');
+  });
+
+  it('hydrate applies the stored value; a fresh edit is not clobbered', async () => {
+    backend.get.mockResolvedValue([{ id: 'y', name: 'Canonical', url: 'http://c', token: 't', defaultUser: '' }]);
+    const servers = await fresh();
+    await servers.hydrate();
+    expect(get(servers)[0].name).toBe('Canonical');
+
+    backend.get.mockResolvedValue([{ id: 'z', name: 'Stale', url: 'http://o', token: 't', defaultUser: '' }]);
+    servers.add({ name: 'Fresh', url: 'http://f', token: 't', defaultUser: '' });
+    await servers.hydrate();
+    expect(get(servers).some((s) => s.name === 'Stale')).toBe(false);
+  });
+
+  it('readEntries drops malformed rows instead of failing the list', async () => {
+    const { readEntries } = await import('./apiServers');
+    expect(
+      readEntries([
+        { id: 1, name: 'no' },
+        { id: 'a', name: 'ok', url: 'http://a', token: 't' },
+        'garbage',
+        null
+      ])
+    ).toEqual([{ id: 'a', name: 'ok', url: 'http://a', token: 't', defaultUser: '' }]);
+  });
+});
