@@ -10,6 +10,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { Button, Icon } from '$lib/theme';
   import Modal from '$lib/components/Modal.svelte';
+  import FileViewer from '$lib/components/FileViewer.svelte';
   import RelayDialog from '$lib/components/RelayDialog.svelte';
   import Select from '$lib/components/Select.svelte';
   import SftpPane from './SftpPane.svelte';
@@ -44,7 +45,7 @@
     sftpMkdir,
     sftpRename,
     sftpDelete,
-    sftpPreview,
+    sftpWrite,
     sftpCancel,
     listLocalDir,
     listLocalRoots,
@@ -72,6 +73,10 @@
 
   // The marked entries being sent to another host (the relay dialog).
   let relay = $state<FileEntryDto[] | null>(null);
+
+  // The remote file open in the viewer/editor; local files keep the quick
+  // 4 KiB preview modal (v1 viewers are remote-only).
+  let viewer = $state<FileEntryDto | null>(null);
 
   const view = $derived(backendId != null ? $sftp.get(backendId) : undefined);
 
@@ -226,8 +231,26 @@
         lastError.set(errMsg(err));
       }
     } else {
-      void sftpPreview(id, entry.path).catch((err) => lastError.set(errMsg(err)));
+      viewer = entry;
     }
+  }
+
+  // The viewer's save: the whole-file write takes the op queue like any other
+  // mutation, so it serialises behind/in front of transfers, reports progress,
+  // can be cancelled, and re-lists the remote pane when it lands.
+  function saveFile(content: string): void {
+    const id = backendId;
+    const target = viewer;
+    if (id == null || !target) return;
+    enqueue(
+      [
+        () => {
+          sftp.pushOp(id, { kind: 'write', name: target.name, refresh: 'remote' });
+          void sftpWrite(id, target.path, content).catch(onDispatchError(id));
+        }
+      ],
+      true
+    );
   }
 
   // If a mutating invoke itself rejects (it never does for a normal enqueue, but an IPC
@@ -739,7 +762,9 @@
                 ? $t('sftp.uploading')
                 : transfer.kind === 'relay'
                   ? $t('sftp.relaying')
-                  : $t('sftp.downloading')}
+                  : transfer.kind === 'write'
+                    ? $t('sftp.writing')
+                    : $t('sftp.downloading')}
             <span class="font-mono text-fg">{transfer.name}</span>{transfer.preparing ? '…' : ''}
           </span>
           <span class="flex shrink-0 items-center gap-3">
@@ -782,6 +807,18 @@
       >
         {$maskText(view.error)}
       </div>
+    {/if}
+
+    <!-- Inside the (hidden-when-inactive) root on purpose: a viewer with unsaved
+         edits survives a tab switch — it simply hides with its pane and comes
+         back as it was, instead of silently discarding the changes. -->
+    {#if viewer && backendId != null}
+      <FileViewer
+        sourceId={backendId}
+        entry={viewer}
+        onSave={saveFile}
+        onClose={() => (viewer = null)}
+      />
     {/if}
   {/if}
 </div>

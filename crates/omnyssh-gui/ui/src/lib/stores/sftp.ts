@@ -9,7 +9,7 @@ import { translate } from '$lib/i18n';
 
 export type PaneSide = 'local' | 'remote';
 type SftpStatus = 'connecting' | 'connected' | 'failed';
-type OpKind = 'upload' | 'download' | 'relay' | 'mkdir' | 'rename' | 'delete';
+type OpKind = 'upload' | 'download' | 'relay' | 'write' | 'mkdir' | 'rename' | 'delete';
 
 /** One side's browsing state: current directory, its entries, and the marked set. */
 export interface Pane {
@@ -23,7 +23,7 @@ export interface Pane {
 
 /** The transfer currently reporting progress (one at a time — the core is sequential). */
 interface Transfer {
-  kind: 'upload' | 'download' | 'relay';
+  kind: 'upload' | 'download' | 'relay' | 'write';
   name: string;
   done: number;
   total: number;
@@ -33,6 +33,18 @@ interface Transfer {
 interface Preview {
   path: string;
   content: string;
+}
+
+/** One `file-range` page: a viewer read of [offset, offset+data.length) of `path`.
+ *  `size` is the whole file's (0 when the server did not say), `eof` whether the
+ *  page ends at the file's end, `binary` whether NUL / invalid UTF-8 was seen. */
+export interface RangePage {
+  path: string;
+  offset: number;
+  size: number;
+  eof: boolean;
+  binary: boolean;
+  data: string;
 }
 
 /** The `sftp-op-done` error of a cancelled transfer, in the core's words. */
@@ -67,6 +79,11 @@ export interface SftpSession {
   pending: PendingOp[];
   transfer?: Transfer;
   preview?: Preview;
+  /** The latest viewer page (a `file-range` event) — the viewer keeps one read
+   *  outstanding at a time, so the newest page answers its newest request. */
+  range?: RangePage;
+  /** Why the latest viewer read failed (a `file-range-failed` event). */
+  rangeError?: { path: string; reason: string };
   /** The last operations' results, newest last, capped. */
   history: OpResult[];
   /** The last operation error, surfaced in the UI until the next successful action. */
@@ -230,8 +247,8 @@ export function mergeRefresh(
 }
 
 /** The pending-op kinds that stream bytes and so report progress. */
-function isTransfer(kind: OpKind): kind is 'upload' | 'download' | 'relay' {
-  return kind === 'upload' || kind === 'download' || kind === 'relay';
+function isTransfer(kind: OpKind): kind is 'upload' | 'download' | 'relay' | 'write' {
+  return kind === 'upload' || kind === 'download' || kind === 'relay' || kind === 'write';
 }
 
 /** Fold a `transfer-progress` tick in. The transfer's kind/name come from the front
@@ -332,6 +349,18 @@ function createSftp() {
     },
     clearPreview(id: number): void {
       mut(id, (s) => ({ ...s, preview: undefined }));
+    },
+    /** Land a viewer page (a `file-range` event); it also clears any stale
+     *  range error, since the read plainly worked. */
+    setRange(id: number, page: RangePage): void {
+      mut(id, (s) => ({ ...s, range: page, rangeError: undefined }));
+    },
+    /** Land a failed viewer read (a `file-range-failed` event). */
+    rangeFailed(id: number, path: string, reason: string): void {
+      mut(id, (s) => ({ ...s, rangeError: { path, reason } }));
+    },
+    clearRange(id: number): void {
+      mut(id, (s) => ({ ...s, range: undefined, rangeError: undefined }));
     },
     clearRefresh(id: number): void {
       mut(id, (s) => ({ ...s, refresh: undefined }));

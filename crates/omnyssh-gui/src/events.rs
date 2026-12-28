@@ -131,6 +131,30 @@ pub struct FilePreview {
     pub content: String,
 }
 
+/// One page of a remote file for the viewer, read at an offset. `size` is the
+/// whole file's (0 for unknown), `eof` says this page reaches the end, and
+/// `binary` marks a page a lossy write-back must never touch.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRange {
+    pub session_id: u64,
+    pub path: String,
+    pub offset: u64,
+    pub size: u64,
+    pub eof: bool,
+    pub binary: bool,
+    pub data: String,
+}
+
+/// A viewer page read failed; the viewer surfaces the reason instead of hanging.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRangeFailed {
+    pub session_id: u64,
+    pub path: String,
+    pub reason: String,
+}
+
 /// Live transfer progress (tech-gui.md §4.3). The payload is `TransferProgressDto`,
 /// routed to its owning session via `transfer_owner` (§3.4/§4.1).
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]

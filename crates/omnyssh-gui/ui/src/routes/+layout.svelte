@@ -13,11 +13,14 @@ import { serverTabs } from '$lib/stores/serverTabs';
   import { sidebarCollapsed } from '$lib/stores/ui';
   import { streamerMode } from '$lib/stores/streamer';
   import { refreshInterval, driveMetricsRefresh } from '$lib/stores/settings';
+  import { viewerPrefs } from '$lib/stores/viewerPrefs';
+  import { filePanel } from '$lib/stores/filePanel';
   import { trayBehavior, driveTray } from '$lib/stores/tray';
   import { dashboardView } from '$lib/stores/dashboardView';
   import { lastError } from '$lib/stores/notifications';
   import { confirmQuit, handleCloseRequested, quitPrompt } from '$lib/stores/quit';
   import QuitConfirm from '$lib/components/QuitConfirm.svelte';
+  import SessionCloseConfirm from '$lib/components/SessionCloseConfirm.svelte';
 
   let { children } = $props();
 
@@ -39,6 +42,8 @@ import { serverTabs } from '$lib/stores/serverTabs';
     void trayBehavior.hydrate();
     void dashboardView.hydrate();
     void confirmQuit.hydrate();
+    void viewerPrefs.hydrate();
+    void filePanel.hydrate();
     // Force a metric refresh on the user's interval; re-arms when the interval changes.
     const stopRefresh = driveMetricsRefresh(() => {
       void refreshMetrics().catch(() => {});
@@ -88,3 +93,4 @@ import { serverTabs } from '$lib/stores/serverTabs';
 {#if $quitPrompt !== null}
   <QuitConfirm summary={$quitPrompt} />
 {/if}
+<SessionCloseConfirm />

@@ -16,7 +16,7 @@
     type SessionKind
   } from '$lib/stores/sessions';
   import { sidebarCollapsed } from '$lib/stores/ui';
-  import { spawnSession, closeSession } from '$lib/stores/navigation';
+  import { spawnSession, requestCloseSession } from '$lib/stores/navigation';
   import { palette } from '$lib/stores/palette';
   import { support } from '$lib/stores/support';
   import { t } from '$lib/i18n';
@@ -109,7 +109,9 @@
           {@const active = $activeEntity.kind === 'session' && $activeEntity.id === s.id}
           <li>
             <div
-              class="{rowBase} {rowState(active)} {$sidebarCollapsed ? 'justify-center' : 'pr-1'}"
+              class="group relative {rowBase} {rowState(active)} {$sidebarCollapsed
+                ? 'justify-center'
+                : 'pr-1'}"
             >
               <button
                 type="button"
@@ -140,9 +142,25 @@
                   class="shrink-0 rounded p-1 opacity-60 transition hover:opacity-100 {focusRing}"
                   title={$t('sidebar.closeSession', { label: sessionLabel(s) })}
                   aria-label={$t('sidebar.closeSession', { label: sessionLabel(s) })}
-                  onclick={() => closeSession(s.id)}
+                  onclick={() => requestCloseSession(s)}
                 >
                   <Icon name="close" size={14} />
+                </button>
+              {:else}
+                <!-- Collapsed rows have no room beside the icon, so the close
+                     surfaces on hover (and for keyboards, on focus) at the
+                     rail's edge — otherwise a collapsed sidebar could never
+                     close a session. -->
+                <button
+                  type="button"
+                  class="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 opacity-0 transition
+                    group-hover:opacity-100 focus-visible:opacity-100 {focusRing}
+                    {active ? 'text-accent-fg' : 'text-muted hover:text-fg'}"
+                  title={$t('sidebar.closeSession', { label: sessionLabel(s) })}
+                  aria-label={$t('sidebar.closeSession', { label: sessionLabel(s) })}
+                  onclick={() => requestCloseSession(s)}
+                >
+                  <Icon name="close" size={12} />
                 </button>
               {/if}
             </div>

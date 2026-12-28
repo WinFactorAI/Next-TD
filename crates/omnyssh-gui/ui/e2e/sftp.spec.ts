@@ -15,17 +15,25 @@ const HOSTS = [
 // `windows` swaps in a Windows-shaped local side: a home on C: and a second drive, D:.
 // `holdProgress` keeps a transfer's first tick back until `__tick()`, as while the core
 // walks a folder. `windowScale` is the window's scale factor, the page's own ratio
-// unless given.
+// unless given. `viewer` adds the viewer's remote fixtures: a >5 MiB log (windowed
+// mode) and a binary file, plus `sftp_read_range` / `sftp_write` plumbing over the
+// in-memory file contents every boot has.
 async function boot(
   page: Page,
   {
     windows = false,
     holdProgress = false,
-    windowScale
-  }: { windows?: boolean; holdProgress?: boolean; windowScale?: number } = {}
+    windowScale,
+    viewer = false
+  }: {
+    windows?: boolean;
+    holdProgress?: boolean;
+    windowScale?: number;
+    viewer?: boolean;
+  } = {}
 ): Promise<void> {
   await page.addInitScript(
-    ({ hosts, windows, holdProgress, windowScale }) => {
+    ({ hosts, windows, holdProgress, windowScale, viewer }) => {
       let cbid = 0;
       const win = window as unknown as Record<string, unknown>;
       const listeners: Record<string, number[]> = {};
@@ -79,10 +87,12 @@ async function boot(
       // test to read back.
       const downloads: string[] = [];
       const uploads: string[] = [];
+      const writes: Array<{ path: string; content: string }> = [];
       const cancels: number[] = [];
       const closes: number[] = [];
       (win as { __downloads?: string[] }).__downloads = downloads;
       (win as { __uploads?: string[] }).__uploads = uploads;
+      (win as { __writes?: typeof writes }).__writes = writes;
       (win as { __cancels?: number[] }).__cancels = cancels;
       (win as { __closes?: number[] }).__closes = closes;
       (win as { __fireEvent?: unknown }).__fireEvent = (event: string, payload: unknown) =>
@@ -99,6 +109,29 @@ async function boot(
           { name: 'ok.log', path: '/var/ok.log', size: 8, isDir: false }
         ]
       };
+
+      // The remote files' contents — what `sftp_read_range` slices and
+      // `sftp_write` replaces. Sizes in the listings are cosmetic until a write
+      // corrects them.
+      const files: Record<string, string> = {
+        '/config.yml': 'port: 22\nhost: web-1\n# managed by hand\nretries: 3\n',
+        '/var/ok.log': 'ok\n'
+      };
+      if (viewer) {
+        // Past the 5 MiB edit limit: the viewer must go windowed, opening at
+        // the tail (it is a .log) with a unique last line to find.
+        let big = '';
+        for (let i = 0; big.length <= 5 * 1024 * 1024; i++) {
+          big += `[2026-06-15 12:00:00] [worker-${i % 4}] INFO request id=${i} status=200\n`;
+        }
+        big += '[2026-06-15 12:00:01] ERROR tail line of the big log\n';
+        files['/app.log'] = big;
+        files['/blob.bin'] = 'not text \u0000\u0002 at all';
+        remote['/'].push(
+          { name: 'app.log', path: '/app.log', size: big.length, isDir: false },
+          { name: 'blob.bin', path: '/blob.bin', size: files['/blob.bin'].length, isDir: false }
+        );
+      }
 
       function parentOf(p: string): string {
         const i = p.lastIndexOf('/');
@@ -210,6 +243,57 @@ async function boot(
               });
               return Promise.resolve(null);
             }
+            case 'sftp_read_range': {
+              // One page of a file, as the core reports it: the requested
+              // slice, the whole size, whether it reached the end, and whether
+              // the slice holds a NUL (the binary tell).
+              const { sessionId, path, offset, len } = args as {
+                sessionId: number;
+                path: string;
+                offset: number;
+                len: number;
+              };
+              const text = files[path] ?? '';
+              const data = text.slice(offset, offset + len);
+              setTimeout(
+                () =>
+                  fireEvent('file-range', {
+                    sessionId,
+                    path,
+                    offset,
+                    size: text.length,
+                    eof: offset + data.length >= text.length,
+                    binary: data.indexOf('\u0000') >= 0,
+                    data
+                  }),
+                0
+              );
+              return Promise.resolve(null);
+            }
+            case 'sftp_write': {
+              // The viewer's save: a whole-file write that lands like any
+              // transfer — a tick, then op-done when the test completes it —
+              // and replaces the in-memory content the viewer re-reads.
+              const { sessionId, remote: dest, content } = args as {
+                sessionId: number;
+                remote: string;
+                content: string;
+              };
+              writes.push({ path: dest, content });
+              const tid = ++nextTransfer;
+              if (!holdProgress) setTimeout(() => tick(4, content.length), 0);
+              completions.push({
+                sessionId,
+                tid,
+                finish: () => {
+                  files[dest] = content;
+                  const entry = (remote[parentOf(dest)] ?? []).find((e) => e.path === dest);
+                  if (entry) entry.size = content.length;
+                  fireEvent('sftp-op-done', { sessionId, ok: true });
+                }
+              });
+              return Promise.resolve(null);
+            }
             case 'sftp_cancel': {
               // As the core does: the session's running transfer stops and says so.
               const { sessionId } = args as { sessionId: number };
@@ -248,7 +332,7 @@ async function boot(
         }
       };
     },
-    { hosts: HOSTS, windows, holdProgress, windowScale }
+    { hosts: HOSTS, windows, holdProgress, windowScale, viewer }
   );
 
   await page.goto('/');
@@ -266,7 +350,7 @@ test('host-first: a card’s files opens SFTP and browses both sides', async ({ 
   // Host-first spawn — a Dashboard card's `files`, no picker (tech-gui.md §2, §3.2).
   await page.getByTitle('files on web-1').click();
 
-  await expect(page.getByRole('button', { name: 'web-1 · sftp', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'web-1 · SFTP', exact: true })).toBeVisible();
   const localPane = page.getByRole('region', { name: 'Local' });
   const remotePane = page.getByRole('region', { name: 'web-1' });
 
@@ -341,6 +425,11 @@ test('closing the tab mid-transfer closes its session, which stops the transfer'
   await expect(page.getByLabel('transfer progress')).toBeVisible();
 
   await page.getByRole('button', { name: /^Close web-1/ }).click();
+  // The user's own close asks first; a mid-transfer tab is exactly the case.
+  await page
+    .getByRole('dialog', { name: 'Close session?' })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await expect(page.getByLabel('transfer progress')).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __closes: number[] }).__closes))
@@ -440,7 +529,7 @@ test('a Replace prompt left for another tab is dropped, not brought back', async
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByTitle('files on db-1').click();
   await expect(page.getByRole('region', { name: 'db-1' }).getByText('config.yml')).toBeVisible();
-  await page.getByRole('button', { name: 'web-1 · sftp', exact: true }).click();
+  await page.getByRole('button', { name: 'web-1 · SFTP', exact: true }).click();
 
   const localPane = page.getByRole('region', { name: 'Local' });
   await page.getByRole('region', { name: 'web-1' }).getByRole('checkbox', { name: 'Mark config.yml' }).click();
@@ -457,7 +546,7 @@ test('a Replace prompt left for another tab is dropped, not brought back', async
   await expect(page.getByRole('region', { name: 'db-1' })).toBeVisible();
   await expect(ask).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'web-1 · sftp', exact: true }).click();
+  await page.getByRole('button', { name: 'web-1 · SFTP', exact: true }).click();
   await expect(page.getByRole('region', { name: 'web-1' })).toBeVisible();
   await expect(ask).toHaveCount(0);
   const downloads = await page.evaluate(() => (window as unknown as { __downloads: string[] }).__downloads);
@@ -576,8 +665,8 @@ test('drag and drop: a local file dropped on the remote pane uploads there', asy
   await expect(page.getByLabel('transfer progress')).toBeVisible();
   const uploads = await page.evaluate(() => (window as unknown as { __uploads: string[] }).__uploads);
   expect(uploads).toEqual(['/notes.txt']);
-  // The drag ended away from the row it started on, so nothing was previewed.
-  await expect(page.getByRole('dialog', { name: 'File preview' })).toHaveCount(0);
+  // The drag ended away from the row it started on, so nothing was opened.
+  await expect(page.getByRole('dialog', { name: 'File viewer' })).toHaveCount(0);
 
   await page.evaluate(() => (window as unknown as { __completeTransfer: () => void }).__completeTransfer());
   await expect(remotePane.getByText('notes.txt')).toBeVisible();
@@ -818,7 +907,7 @@ test('an OS drop reaches only the tab on show (§2 exactly-one-active)', async (
   await osDrop(page, ['/tmp/photo.png'], await centre(dbRemote.getByText('config.yml')));
   await expect(page.getByLabel('transfer progress')).toBeVisible();
   expect(await uploads(page)).toEqual(['/photo.png']);
-  await page.getByRole('button', { name: 'web-1 · sftp', exact: true }).click();
+  await page.getByRole('button', { name: 'web-1 · SFTP', exact: true }).click();
   await expect(page.getByRole('region', { name: 'web-1' })).toBeVisible();
   await expect(page.getByLabel('transfer progress').filter({ visible: true })).toHaveCount(0);
 });
@@ -856,7 +945,7 @@ test('a drag lets go when its tab is hidden (§2 exactly-one-active)', async ({ 
   await page.getByTitle('files on db-1').click();
   const dbRemote = page.getByRole('region', { name: 'db-1' });
   await expect(dbRemote.getByText('config.yml')).toBeVisible();
-  await page.getByRole('button', { name: 'web-1 · sftp', exact: true }).click();
+  await page.getByRole('button', { name: 'web-1 · SFTP', exact: true }).click();
 
   // A drag in web-1, and db-1 brought up with the keyboard while the button is held.
   const localPane = page.getByRole('region', { name: 'Local' });
@@ -887,7 +976,7 @@ test('action-first: the SFTP spawner opens the host picker, then a live session'
   await page.getByRole('button', { name: 'SFTP', exact: true }).click();
   await page.getByRole('dialog').getByText('web-1', { exact: true }).click();
 
-  await expect(page.getByRole('button', { name: 'web-1 · sftp', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'web-1 · SFTP', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'web-1' }).getByText('config.yml')).toBeVisible();
 });
 
@@ -973,4 +1062,115 @@ test('Windows: a slow drive left for another does not take the pane back', async
   await expect(localPane.getByText('Media')).toBeVisible();
   await expect(localPane.getByText('Share')).toHaveCount(0);
   await expect(drive).toHaveValue('D:\\');
+});
+
+// ---- The remote file viewer/editor -------------------------------------------------
+
+test('the viewer edits a small remote file and writes it back', async ({ page }) => {
+  await boot(page);
+  await page.getByTitle('files on web-1').click();
+  const remotePane = page.getByRole('region', { name: 'web-1' });
+
+  // A click on a remote file row opens the viewer, loaded whole.
+  await remotePane.getByTitle('config.yml', { exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  await expect(viewer).toBeVisible();
+  await expect(viewer).toContainText('retries: 3');
+
+  // Read-only until Edit says otherwise; then the document takes an edit.
+  await viewer.getByRole('button', { name: 'Edit', exact: true }).click();
+  await viewer.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('retries: 4\n');
+
+  // Save asks, the tab's strip writes it, op-done reports back.
+  await viewer.getByRole('button', { name: 'Save', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'Overwrite remote file' });
+  await expect(confirm).toContainText('config.yml');
+  await confirm.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByLabel('transfer progress')).toContainText('Writing');
+  await complete(page);
+  await expect(viewer).toContainText('saved');
+
+  const sent = await page.evaluate(
+    () => (window as unknown as { __writes: Array<{ path: string; content: string }> }).__writes
+  );
+  expect(sent).toEqual([{ path: '/config.yml', content: 'retries: 4\n' }]);
+
+  // Reopened: the server-side content is what was just written.
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(viewer).toHaveCount(0);
+  await remotePane.getByTitle('config.yml', { exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'File viewer' })).toContainText('retries: 4');
+});
+
+test('a big log opens windowed at the tail, pages, and offers no editing', async ({ page }) => {
+  await boot(page, { viewer: true });
+  await page.getByTitle('files on web-1').click();
+  const remotePane = page.getByRole('region', { name: 'web-1' });
+
+  await remotePane.getByTitle('app.log', { exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  // A .log past the edit limit: windowed, opened at the fresh end.
+  await expect(viewer).toContainText('ERROR tail line of the big log');
+  await expect(viewer).toContainText('large file — paged, read-only');
+  await expect(viewer.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  // The log highlight carries the level: the ERROR line is critical-coloured.
+  await expect(
+    viewer.locator('span.text-status-crit', { hasText: 'ERROR' })
+  ).toBeVisible();
+
+  // Paging: to the top (the footer's range restarts at 0 B), forward, back to the end.
+  await viewer.getByRole('button', { name: 'Jump to the top' }).click();
+  await expect(viewer).toContainText('id=0 status=200');
+  await expect(viewer.getByText('0 B – 256 KB of 5.0 MB')).toBeVisible();
+
+  await viewer.getByRole('button', { name: 'Next page' }).click();
+  await expect(viewer.getByText('id=0 status=200')).toHaveCount(0);
+
+  await viewer.getByRole('button', { name: 'Jump to the end' }).click();
+  await expect(viewer).toContainText('ERROR tail line of the big log');
+});
+
+test('a binary file is shown as such and never offered for editing', async ({ page }) => {
+  await boot(page, { viewer: true });
+  await page.getByTitle('files on web-1').click();
+  const remotePane = page.getByRole('region', { name: 'web-1' });
+
+  await remotePane.getByTitle('blob.bin', { exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  await expect(viewer).toContainText('Binary file');
+  await expect(viewer).toContainText('Download it to work on it locally');
+  await expect(viewer.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  const sent = await page.evaluate(
+    () => (window as unknown as { __writes: Array<{ path: string; content: string }> }).__writes
+  );
+  expect(sent).toEqual([]);
+});
+
+test('closing the viewer with unsaved edits asks before discarding', async ({ page }) => {
+  await boot(page);
+  await page.getByTitle('files on web-1').click();
+  const remotePane = page.getByRole('region', { name: 'web-1' });
+
+  await remotePane.getByTitle('config.yml', { exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  await viewer.getByRole('button', { name: 'Edit', exact: true }).click();
+  await viewer.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('retries: 9\n');
+
+  // Closing would dismiss the dialog; dirty, it asks instead. (The header's
+  // Close button, not Escape — CodeMirror consumes Escape to simplify the
+  // selection, so it never reaches the dialog's handler.)
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  const ask = page.getByRole('dialog', { name: 'Unsaved changes' });
+  await expect(ask).toBeVisible();
+  await expect(viewer).toBeVisible();
+  await ask.getByRole('button', { name: 'Discard and close' }).click();
+  await expect(viewer).toHaveCount(0);
+  const sent = await page.evaluate(
+    () => (window as unknown as { __writes: Array<{ path: string; content: string }> }).__writes
+  );
+  expect(sent).toEqual([]);
 });

@@ -19,7 +19,8 @@
   import { activeEntity } from '$lib/stores/activeEntity';
   import { palette } from '$lib/stores/palette';
   import { dialogs } from '$lib/stores/dialogs';
-  import { closeSession } from '$lib/stores/navigation';
+  import { requestCloseSession } from '$lib/stores/navigation';
+  import { sessions } from '$lib/stores/sessions';
   import { isMac } from '$lib/platform';
   import { streamerMode } from '$lib/stores/streamer';
   import { contextMenu } from '$lib/stores/contextMenu';
@@ -37,7 +38,11 @@
       // The palette is not a dialog, but it covers the session all the same.
       if (get(palette).open) return;
       const active = get(activeEntity);
-      if (get(dialogs).length === 0 && active.kind === 'session') closeSession(active.id);
+      // A dialog already up (the close confirm itself) takes the chord.
+      if (get(dialogs).length === 0 && active.kind === 'session') {
+        const session = get(sessions).find((s) => s.id === active.id);
+        if (session) requestCloseSession(session);
+      }
     } else if (isStreamerChord(e)) {
       e.preventDefault();
       streamerMode.toggle();

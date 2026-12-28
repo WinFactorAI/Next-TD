@@ -145,6 +145,20 @@ pub enum CoreEvent {
     SftpDisconnected { reason: String },
     /// Preview bytes available for a file.
     FilePreviewReady { path: String, content: String },
+    /// One page of a remote file, read at an offset for the viewer (GUI only).
+    /// `binary` is set when the page held a NUL byte or was not valid UTF-8, so
+    /// the frontend can refuse to edit what a lossy write-back would corrupt.
+    FileRangeReady {
+        path: String,
+        offset: u64,
+        size: u64,
+        eof: bool,
+        binary: bool,
+        data: String,
+    },
+    /// A viewer page read failed. The preview path swallows its errors; the
+    /// viewer must not.
+    FileRangeFailed { path: String, reason: String },
     /// A mutating SFTP operation (delete, mkdir, rename, upload, download) finished.
     SftpOpDone { result: Result<(), String> },
 

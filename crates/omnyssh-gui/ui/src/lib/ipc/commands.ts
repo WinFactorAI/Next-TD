@@ -170,6 +170,29 @@ export async function sftpPreview(sessionId: number, path: string): Promise<void
   if (res.status === 'error') throw new Error(res.error.message);
 }
 
+/** Read one page of a remote file for the viewer; it arrives as `file-range`,
+ *  or `file-range-failed` when the read itself fails. Keep one outstanding. */
+export async function sftpReadRange(
+  sessionId: number,
+  path: string,
+  offset: number,
+  len: number
+): Promise<void> {
+  const res = await commands.sftpReadRange(sessionId, path, offset, len);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Write an edited file's whole new content back; progress arrives as
+ *  `transfer-progress` and completion as `sftp-op-done`, on this session. */
+export async function sftpWrite(
+  sessionId: number,
+  remote: string,
+  content: string
+): Promise<void> {
+  const res = await commands.sftpWrite(sessionId, remote, content);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
 /** Cancel the session's running transfer; its `sftp-op-done` says it was cancelled. */
 export async function sftpCancel(sessionId: number): Promise<void> {
   const res = await commands.sftpCancel(sessionId);

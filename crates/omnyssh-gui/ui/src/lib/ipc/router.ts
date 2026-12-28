@@ -5,6 +5,8 @@ import { get } from 'svelte/store';
 import type {
   ConnectionStatusDto,
   FilePreview,
+  FileRange,
+  FileRangeFailed,
   HostDto,
   KeyPassphraseRequired,
   KeySetupComplete,
@@ -145,6 +147,25 @@ export function applySftpDisconnected(payload: SftpDisconnected): void {
 
 export function applyFilePreview(payload: FilePreview): void {
   sftp.setPreview(payload.sessionId, { path: payload.path, content: payload.content });
+}
+
+// A viewer page landed (`file-range`, the answer to `sftp_read_range`); the
+// viewer correlates it positionally — it keeps one read outstanding.
+export function applyFileRange(payload: FileRange): void {
+  sftp.setRange(payload.sessionId, {
+    path: payload.path,
+    offset: payload.offset,
+    size: payload.size,
+    eof: payload.eof,
+    binary: payload.binary,
+    data: payload.data
+  });
+}
+
+// The read itself failed (`file-range-failed`) — unlike the old preview path,
+// this never disappears silently.
+export function applyFileRangeFailed(payload: FileRangeFailed): void {
+  sftp.rangeFailed(payload.sessionId, payload.path, payload.reason);
 }
 
 export function applyTransferProgress(payload: TransferProgressDto): void {

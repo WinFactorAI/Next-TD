@@ -301,6 +301,8 @@ enum SftpOutbound {
     OpDone(events::SftpOpDone),
     Disconnected(events::SftpDisconnected),
     Preview(events::FilePreview),
+    Range(events::FileRange),
+    RangeFailed(events::FileRangeFailed),
     Progress(events::TransferProgress),
 }
 
@@ -312,6 +314,8 @@ impl SftpOutbound {
             SftpOutbound::OpDone(e) => e.emit(app),
             SftpOutbound::Disconnected(e) => e.emit(app),
             SftpOutbound::Preview(e) => e.emit(app),
+            SftpOutbound::Range(e) => e.emit(app),
+            SftpOutbound::RangeFailed(e) => e.emit(app),
             SftpOutbound::Progress(e) => e.emit(app),
         };
     }
@@ -354,6 +358,29 @@ fn map_sftp_event(session_id: SessionId, event: CoreEvent) -> Option<SftpOutboun
                 session_id,
                 path,
                 content,
+            })
+        }
+        CoreEvent::FileRangeReady {
+            path,
+            offset,
+            size,
+            eof,
+            binary,
+            data,
+        } => SftpOutbound::Range(events::FileRange {
+            session_id,
+            path,
+            offset,
+            size,
+            eof,
+            binary,
+            data,
+        }),
+        CoreEvent::FileRangeFailed { path, reason } => {
+            SftpOutbound::RangeFailed(events::FileRangeFailed {
+                session_id,
+                path,
+                reason,
             })
         }
         CoreEvent::FileTransferProgress(transfer_id, done, total) => {

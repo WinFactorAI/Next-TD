@@ -212,6 +212,9 @@ test.describe('on macOS', () => {
     await openTerminal(page);
     await page.locator('.xterm-helper-textarea').focus();
     await page.keyboard.press('Meta+w');
+    // The chord asks first, like the tab's own close button.
+    const confirm = page.getByRole('dialog', { name: 'Close session?' });
+    await confirm.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toHaveCount(0);
     await expect(page.locator('.xterm')).toHaveCount(0);
     expect(await calls(page)).not.toContain('plugin:window|destroy');

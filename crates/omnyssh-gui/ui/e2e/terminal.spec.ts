@@ -134,8 +134,12 @@ test('host-first: spawn a terminal from a card, run a command, see output, then 
   await page.keyboard.press('Enter');
   await expect(page.locator('.xterm-rows')).toContainText('RESULT-OK');
 
-  // Closing the tab tears the terminal down.
+  // Closing the tab asks first (running programs stop), then tears it down.
   await page.getByRole('button', { name: 'Close web-1' }).click();
+  await page
+    .getByRole('dialog', { name: 'Close session?' })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click();
   await expect(page.locator('.xterm')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toHaveCount(0);
 });

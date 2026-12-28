@@ -1,4 +1,4 @@
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { activeEntity } from './activeEntity';
 import { sessions, type Session, type SessionKind } from './sessions';
 
@@ -18,4 +18,13 @@ export function closeSession(id: number): void {
     activeEntity.selectDashboard();
   }
   sessions.close(id);
+}
+
+// A user's own close asks first (running programs stop, transfers cancel), so the
+// interactive close paths park their request here for SessionCloseConfirm to
+// settle. The paths for a session that already ended close directly.
+export const closeRequest = writable<Session | null>(null);
+
+export function requestCloseSession(session: Session): void {
+  closeRequest.set(session);
 }

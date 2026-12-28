@@ -29,6 +29,8 @@ vi.mock('$lib/bindings', () => {
       sftpOpDone: channel('sftpOpDone'),
       sftpDisconnected: channel('sftpDisconnected'),
       filePreview: channel('filePreview'),
+      fileRange: channel('fileRange'),
+      fileRangeFailed: channel('fileRangeFailed'),
       transferProgress: channel('transferProgress'),
       keySetupProgress: channel('keySetupProgress'),
       keySetupComplete: channel('keySetupComplete'),

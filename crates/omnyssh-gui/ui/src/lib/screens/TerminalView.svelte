@@ -49,7 +49,6 @@
     terminalClose,
     terminalPaste,
     readClipboard,
-    sftpOpen,
     sftpList,
     sftpUpload,
     sftpDownload,
@@ -71,6 +70,8 @@
   import { pickUploadFiles, pickFolder } from '$lib/filePicker';
   import { contextMenu, type ContextMenuItem } from '$lib/stores/contextMenu';
   import { monitorPanel } from '$lib/stores/monitorPanel';
+  import { terminalFiles } from '$lib/stores/terminalFiles';
+  import { filePanel } from '$lib/stores/filePanel';
   import { shouldFadeTop } from './terminalFade';
   import {
     chunkBytes,
@@ -220,7 +221,6 @@
   // a time, gated on the sftp store's pending FIFO (fed by the `sftp-*` events,
   // which the router attributes by session id).
   let transferSession = $state<number | undefined>(undefined);
-  let sessionPromise: Promise<number | undefined> | undefined;
   const transferView = $derived(transferSession != null ? $sftp.get(transferSession) : undefined);
   const transfer = $derived(transferView ? transferState(transferView) : undefined);
   let outbox = $state<Array<{ transfer: boolean; run: () => void }>>([]);
@@ -291,30 +291,22 @@
   }
 
   /** Open the hidden SFTP session once and list `.` — the listing both proves the
-   *  connection and feeds the clash check for uploads into the home directory. */
+   *  connection and feeds the clash check for uploads into the home directory.
+   *  The registry owns the memoization (and hands the same session to the docked
+   *  file panel); this tab just mirrors the id for its deriveds. */
   function ensureSession(): Promise<number | undefined> {
-    sessionPromise ??= (async () => {
-      try {
-        const id = await sftpOpen(session.hostName);
-        if (destroyed) {
-          void sftpClose(id).catch(() => {});
-          return undefined;
-        }
-        transferSession = id;
-        sftp.open(id, session.hostName);
-        sftp.beginLoading(id, 'remote');
-        void sftpList(id, '.').catch(() => {});
-        return id;
-      } catch (err) {
-        // A failed open may heal (the host edited, a network back): let a later
-        // transfer try again rather than caching the failure forever.
-        sessionPromise = undefined;
-        lastError.set(errMsg(err));
-        return undefined;
-      }
-    })();
-    return sessionPromise;
+    return terminalFiles.ensure(session.id, session.hostName).then((id) => {
+      if (id != null && !destroyed) transferSession = id;
+      return id;
+    });
   }
+
+  // The panel (or anything else) may have opened this tab's session first; the
+  // transfer machinery follows the registry, not just its own opens.
+  $effect(() => {
+    const id = $terminalFiles.get(session.id);
+    if (id != null && transferSession !== id) transferSession = id;
+  });
 
   // Dispatch the next queued transfer once the previous one is acked (pending
   // empty), so at most one command is outstanding (see SftpView's pump).
@@ -909,10 +901,13 @@
     if (contextMenuHandler) container.removeEventListener('contextmenu', contextMenuHandler);
     // Idempotent: a remote-exit teardown already dropped this id backend-side (§3.4).
     if (termId != null) void terminalClose(termId).catch(() => {});
-    // The hidden SFTP session (and any running transfer) goes with the tab.
-    if (transferSession != null) {
-      void sftpClose(transferSession).catch(() => {});
-      sftp.remove(transferSession);
+    // The hidden SFTP session (and any running transfer) goes with the tab. The
+    // registry hands the id back — it may have been opened through the panel —
+    // and a connect still in flight is closed when it lands (terminalFiles).
+    const filesId = terminalFiles.unregister(session.id);
+    if (filesId != null) {
+      void sftpClose(filesId).catch(() => {});
+      sftp.remove(filesId);
     }
     term?.dispose();
     // Null it so a byte still in flight (destroyed-before-open race) can't write to
@@ -992,6 +987,20 @@
       onclick={() => spawnSession('sftp', session.hostName)}
     >
       <Icon name="folder" size={13} />
+    </button>
+
+    <!-- The docked file panel: browse and edit this host's files right here,
+         without leaving the terminal for the dual-pane tab. -->
+    <button
+      type="button"
+      class="shrink-0 rounded p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus
+        {$filePanel.open ? 'text-fg' : 'text-faint hover:text-fg'}"
+      title={$t('terminal.files.open')}
+      aria-label={$t('terminal.files.open')}
+      aria-pressed={$filePanel.open}
+      onclick={() => filePanel.toggle()}
+    >
+      <Icon name="file" size={13} />
     </button>
 
     <!-- Upload and download over the hidden SFTP session (files, folders,
@@ -1204,7 +1213,9 @@
             ? $t('sftp.preparing')
             : transfer.kind === 'upload'
               ? $t('sftp.uploading')
-              : $t('sftp.downloading')}
+              : transfer.kind === 'write'
+                ? $t('sftp.writing')
+                : $t('sftp.downloading')}
           <span class="font-mono text-fg">{transfer.name}</span>{transfer.preparing ? '…' : ''}
           {#if batch}
             <span class="text-faint">· {batch.ok + batch.failed.length + 1}/{batch.total}</span>

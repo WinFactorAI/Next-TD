@@ -34,4 +34,11 @@ export type IconName =
   | 'chevron'
   | 'grip'
   | 'info'
-  | 'tune';
+  | 'tune'
+  | 'wrap'
+  | 'arrow-up'
+  | 'arrow-down'
+  | 'chevron-left'
+  | 'chevron-right'
+  | 'panel-left'
+  | 'panel-bottom';

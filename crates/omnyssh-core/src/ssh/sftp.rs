@@ -7,6 +7,7 @@
 //! Progress is reported via [`CoreEvent::FileTransferProgress`].
 
 use std::future::Future;
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, Notify};
 use tokio::time;
 
@@ -269,6 +270,19 @@ pub enum SftpCommand {
     Rename { from: String, to: String },
     /// Read the first 4 096 bytes of a remote file for preview.
     ReadPreview(String),
+    /// Read `len` bytes of a remote file at `offset` for the viewer; the page
+    /// arrives as [`CoreEvent::FileRangeReady`], or
+    /// [`CoreEvent::FileRangeFailed`] — unlike the preview, a failed read is
+    /// reported, not swallowed.
+    ReadRange { path: String, offset: u64, len: u32 },
+    /// Replace a remote file's whole content with `content`, by the rules of
+    /// `Upload` (an existing file's mode kept, owner write added); progress
+    /// arrives as `FileTransferProgress` and the result as `SftpOpDone`.
+    WriteWhole {
+        remote: String,
+        content: String,
+        transfer_id: TransferId,
+    },
     /// Shut down the task gracefully.
     Disconnect,
 }
@@ -492,6 +506,37 @@ async fn sftp_task_loop(
                         .send(CoreEvent::FilePreviewReady { path, content })
                         .await;
                 }
+            }
+
+            SftpCommand::ReadRange { path, offset, len } => {
+                let event = match do_read_range(&sftp, &path, offset, len).await {
+                    Ok(page) => CoreEvent::FileRangeReady {
+                        path,
+                        offset,
+                        size: page.size,
+                        eof: page.eof,
+                        binary: page.binary,
+                        data: page.data,
+                    },
+                    // The viewer waits on this page; silence would read as a hang.
+                    Err(e) => CoreEvent::FileRangeFailed {
+                        path,
+                        reason: format!("{e:#}"),
+                    },
+                };
+                let _ = event_tx.send(event).await;
+            }
+
+            SftpCommand::WriteWhole {
+                remote,
+                content,
+                transfer_id,
+            } => {
+                let result =
+                    do_write_whole(&remote, content, &sftp, transfer_id, &event_tx, &cancel)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                let _ = event_tx.send(CoreEvent::SftpOpDone { result }).await;
             }
 
             SftpCommand::Disconnect => break,
@@ -1230,6 +1275,83 @@ async fn upload_file(
     copied
 }
 
+/// Writes an edited file's whole new `content` back, by the rules of
+/// [`SftpCommand::WriteWhole`]: an existing file's mode is kept (owner write
+/// added), progress ticks per chunk, and a cancel or failure removes the part
+/// written so far rather than leave a truncated file passing for the whole.
+async fn do_write_whole(
+    remote: &str,
+    content: String,
+    sftp: &russh_sftp::client::SftpSession,
+    transfer_id: TransferId,
+    event_tx: &mpsc::Sender<CoreEvent>,
+    cancel: &Cancel<'_>,
+) -> anyhow::Result<()> {
+    cancel.check()?;
+    let mode = sftp
+        .metadata(remote)
+        .await
+        .ok()
+        .and_then(|m| remote_mode(&m));
+    let bytes = content.into_bytes();
+    let mut progress = Progress::start(transfer_id, bytes.len() as u64, event_tx).await;
+    write_whole(remote, &bytes, sftp, mode, &mut progress, cancel).await
+}
+
+/// The write itself, bytes already in memory — the same loop `upload_file`
+/// runs, with the editor's buffer in place of a local file.
+async fn write_whole(
+    remote: &str,
+    bytes: &[u8],
+    sftp: &russh_sftp::client::SftpSession,
+    mode: Option<u32>,
+    progress: &mut Progress<'_>,
+    cancel: &Cancel<'_>,
+) -> anyhow::Result<()> {
+    cancel.check()?;
+    // A new file gets no mode to carry; an existing one keeps its own, owner
+    // write included so the next save can replace it.
+    let attrs = FileAttributes {
+        permissions: mode.map(|mode| mode | 0o200),
+        ..FileAttributes::empty()
+    };
+    let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
+    let mut remote_file = sftp
+        .open_with_flags_and_attributes(remote, flags, attrs)
+        .await
+        .context("create remote file to write")?;
+
+    let mut written = 0usize;
+    let copied = async {
+        while written < bytes.len() {
+            cancel.check()?;
+            let end = (written + 65_536).min(bytes.len());
+            // A stalled server would otherwise hold a cancel until its request times out.
+            tokio::select! {
+                w = remote_file.write_all(&bytes[written..end]) => {
+                    w.context("write remote file")?;
+                }
+                () = cancel.cancelled() => return Err(Cancelled.into()),
+            }
+            progress.advance(end - written).await;
+            written = end;
+        }
+        Ok(())
+    }
+    .await;
+
+    if copied.is_err() {
+        // Bounded: a server that stalled the write may not answer these either.
+        let _ = time::timeout(Duration::from_secs(5), async {
+            // Closed first, or the handle would close only after the removal.
+            let _ = remote_file.shutdown().await;
+            let _ = sftp.remove_file(remote).await;
+        })
+        .await;
+    }
+    copied
+}
+
 // ---------------------------------------------------------------------------
 // Relay — one host's files copied to another through this process
 // ---------------------------------------------------------------------------
@@ -1469,6 +1591,59 @@ async fn do_read_preview(
     let n = file.read(&mut buf).await.context("read preview bytes")?;
     buf.truncate(n);
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// One viewer page: `len` bytes of `path` read at `offset`, with the file's
+/// size (0 for unknown), whether the page reaches the file's end, and whether
+/// the bytes look binary — a NUL byte or invalid UTF-8, either of which makes
+/// the page uneditable rather than lossily rewritable.
+struct RangePage {
+    size: u64,
+    eof: bool,
+    binary: bool,
+    data: String,
+}
+
+async fn do_read_range(
+    sftp: &russh_sftp::client::SftpSession,
+    path: &str,
+    offset: u64,
+    len: u32,
+) -> anyhow::Result<RangePage> {
+    let size = sftp.metadata(path).await.ok().and_then(|m| m.size);
+    let mut file = sftp.open(path).await.context("open for reading")?;
+    if offset > 0 {
+        file.seek(SeekFrom::Start(offset))
+            .await
+            .with_context(|| format!("seek to {offset}"))?;
+    }
+    // One read may come back short (the protocol caps a read's size), so fill
+    // the page until it is full or the file ends.
+    let mut buf = vec![0u8; len as usize];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let n = file
+            .read(&mut buf[filled..])
+            .await
+            .context("read file page")?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    buf.truncate(filled);
+    let eof = match size {
+        Some(size) => offset + filled as u64 >= size,
+        // Size unknown: the page is at the end exactly when the read came back short.
+        None => filled < len as usize,
+    };
+    let binary = buf.contains(&0) || std::str::from_utf8(&buf).is_err();
+    Ok(RangePage {
+        size: size.unwrap_or(0),
+        eof,
+        binary,
+        data: String::from_utf8_lossy(&buf).into_owned(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2469,6 +2644,80 @@ mod tests {
         .expect_err("cancelled before it began");
         assert!(err.is::<Cancelled>());
         assert!(!gone.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_range_read_pages_a_file_and_flags_binary() {
+        let Some(sftp) = local_sftp(&[]).await else {
+            eprintln!("no sftp-server on this machine; skipped");
+            return;
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = |rel: &str| tmp.path().join(rel);
+        let str_of = |p: &Path| p.to_str().expect("utf-8 temp dir").to_string();
+        let text = "0123456789abcdef".repeat(64);
+        std::fs::write(path("text.txt"), &text).expect("write");
+        std::fs::write(path("bin.dat"), b"ab\0cd").expect("write");
+
+        // A middle page: the bytes at the offset, size reported, not at the end.
+        let page = do_read_range(&sftp, &str_of(&path("text.txt")), 256, 100)
+            .await
+            .expect("read");
+        assert_eq!(page.size, 1024);
+        assert!(!page.eof);
+        assert!(!page.binary);
+        assert_eq!(page.data, &text[256..356]);
+
+        // The last page comes back short and flags the end.
+        let last = do_read_range(&sftp, &str_of(&path("text.txt")), 1000, 100)
+            .await
+            .expect("read");
+        assert!(last.eof);
+        assert_eq!(last.data.len(), 24);
+
+        // A NUL byte marks the page binary, however it decodes.
+        let bin = do_read_range(&sftp, &str_of(&path("bin.dat")), 0, 5)
+            .await
+            .expect("read");
+        assert_eq!(bin.size, 5);
+        assert!(bin.eof);
+        assert!(bin.binary);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_whole_write_replaces_content_and_keeps_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(sftp) = local_sftp(&[]).await else {
+            eprintln!("no sftp-server on this machine; skipped");
+            return;
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("edit.conf");
+        std::fs::write(&file, "line one\n").expect("write");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+
+        let cancels = Cancels::default();
+        let (tx, mut rx) = mpsc::channel(8);
+        do_write_whole(
+            file.to_str().expect("utf-8 temp dir"),
+            "line two\nmore\n".to_string(),
+            &sftp,
+            7,
+            &tx,
+            &no_cancel(&cancels),
+        )
+        .await
+        .expect("written");
+        assert_eq!(std::fs::read(&file).expect("read"), b"line two\nmore\n");
+        // An existing file keeps its mode, owner write still there.
+        assert_eq!(mode_of(&file) & 0o700, 0o600);
+        // The first tick (nothing done yet) marks the end of planning.
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(CoreEvent::FileTransferProgress(7, 0, 14))
+        ));
     }
 
     #[cfg(unix)]

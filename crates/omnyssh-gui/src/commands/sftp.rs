@@ -201,6 +201,46 @@ pub fn sftp_preview(
     Ok(())
 }
 
+/// Read one page of a remote file for the viewer; arrives as `file-range`, or
+/// `file-range-failed` when the read itself fails. Fire-and-forget like
+/// `sftp_list` — the caller keeps at most one page request outstanding, the
+/// core's command channel is narrow.
+#[tauri::command]
+#[specta::specta]
+pub fn sftp_read_range(
+    state: State<'_, GuiState>,
+    session_id: u64,
+    path: String,
+    offset: u64,
+    len: u32,
+) -> Result<(), CommandError> {
+    state.send_sftp(session_id, SftpCommand::ReadRange { path, offset, len });
+    Ok(())
+}
+
+/// Write an edited file's whole new content back (tech-gui.md §4.2). See
+/// `sftp_upload` for the transfer-id routing; the result arrives as
+/// `sftp-op-done` and progress as `transfer-progress`.
+#[tauri::command]
+#[specta::specta]
+pub fn sftp_write(
+    state: State<'_, GuiState>,
+    session_id: u64,
+    remote: String,
+    content: String,
+) -> Result<(), CommandError> {
+    let transfer_id = state.next_transfer(session_id);
+    state.send_sftp(
+        session_id,
+        SftpCommand::WriteWhole {
+            remote,
+            content,
+            transfer_id,
+        },
+    );
+    Ok(())
+}
+
 /// Cancel the transfer this session is running (tech-gui.md §4.2). It stops at its
 /// next step, and its `sftp-op-done` says it was cancelled.
 #[tauri::command]

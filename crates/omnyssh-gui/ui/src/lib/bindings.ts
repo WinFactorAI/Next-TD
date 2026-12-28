@@ -282,6 +282,33 @@ async sftpPreview(sessionId: number, path: string) : Promise<Result<null, Comman
 }
 },
 /**
+ * Read one page of a remote file for the viewer; arrives as `file-range`, or
+ * `file-range-failed` when the read itself fails. Fire-and-forget like
+ * `sftp_list` — the caller keeps at most one page request outstanding, the
+ * core's command channel is narrow.
+ */
+async sftpReadRange(sessionId: number, path: string, offset: number, len: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sftp_read_range", { sessionId, path, offset, len }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Write an edited file's whole new content back (tech-gui.md §4.2). See
+ * `sftp_upload` for the transfer-id routing; the result arrives as
+ * `sftp-op-done` and progress as `transfer-progress`.
+ */
+async sftpWrite(sessionId: number, remote: string, content: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sftp_write", { sessionId, remote, content }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Cancel the transfer this session is running (tech-gui.md §4.2). It stops at its
  * next step, and its `sftp-op-done` says it was cancelled.
  */
@@ -541,6 +568,8 @@ async importApiData(hosts: HostInputDto[], snippets: SnippetDto[]) : Promise<Res
 export const events = __makeEvents__<{
 error: Error,
 filePreview: FilePreview,
+fileRange: FileRange,
+fileRangeFailed: FileRangeFailed,
 hostStatusChanged: HostStatusChanged,
 hostsLoaded: HostsLoaded,
 keyPassphraseRequired: KeyPassphraseRequired,
@@ -564,6 +593,8 @@ updateAvailable: UpdateAvailable
 }>({
 error: "error",
 filePreview: "file-preview",
+fileRange: "file-range",
+fileRangeFailed: "file-range-failed",
 hostStatusChanged: "host-status-changed",
 hostsLoaded: "hosts-loaded",
 keyPassphraseRequired: "key-passphrase-required",
@@ -640,6 +671,16 @@ export type FileEntryDto = { name: string; path: string; size: number; isDir: bo
  * core `FilePreviewReady` carries only the path + content (§3.4).
  */
 export type FilePreview = { sessionId: number; path: string; content: string }
+/**
+ * One page of a remote file for the viewer, read at an offset. `size` is the
+ * whole file's (0 for unknown), `eof` says this page reaches the end, and
+ * `binary` marks a page a lossy write-back must never touch.
+ */
+export type FileRange = { sessionId: number; path: string; offset: number; size: number; eof: boolean; binary: boolean; data: string }
+/**
+ * A viewer page read failed; the viewer surfaces the reason instead of hanging.
+ */
+export type FileRangeFailed = { sessionId: number; path: string; reason: string }
 /**
  * A host as the frontend sees it — password and private-key material omitted
  * (tech-gui.md §3.4). `hasKey` reports whether an identity file is configured;

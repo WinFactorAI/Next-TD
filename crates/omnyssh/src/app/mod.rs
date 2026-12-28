@@ -1118,6 +1118,9 @@ impl App {
                 self.view.file_manager.preview_path = Some(path);
             }
 
+            // The GUI viewer's paged reads; the TUI never issues them.
+            CoreEvent::FileRangeReady { .. } | CoreEvent::FileRangeFailed { .. } => {}
+
             CoreEvent::SftpOpDone { result } => {
                 let fm = &mut self.view.file_manager;
                 fm.pending_ops = fm.pending_ops.saturating_sub(1);

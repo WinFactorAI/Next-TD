@@ -34,7 +34,12 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
       let nextTransfer = 0;
       // Transfers hold until the test fires their op-done, so the progress strip
       // is observable mid-flight (the core is sequential — one at a time).
-      const completions: Array<{ sessionId: number; tid: number; fail?: boolean }> = [];
+      const completions: Array<{
+        sessionId: number;
+        tid: number;
+        fail?: boolean;
+        finish?: () => void;
+      }> = [];
 
       type Entry = { name: string; path: string; size: number; isDir: boolean };
       // The remote tree the hidden session lists — 'a.txt' in home is for the
@@ -46,6 +51,9 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
       const logs: Entry[] = [{ name: 'archive', path: './logs/archive', size: 0, isDir: true }];
       // Every listing carries its parent, as the core's remote listings do.
       const parentOf = (p: string): string => p.split('/').slice(0, -1).join('/') || '/';
+      // The remote files' contents — what `sftp_read_range` slices and
+      // `sftp_write` replaces (the file panel's viewer path).
+      const files: Record<string, string> = { './a.txt': 'alpha\nbeta\n' };
 
       function sendToChannel(chId: number, text: string): void {
         const cb = win[`__cb${chId}`] as ((m: unknown) => void) | undefined;
@@ -69,6 +77,7 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
       (win as { __completeTransfer?: () => void }).__completeTransfer = () => {
         const c = completions.shift();
         if (c) {
+          c.finish?.();
           fireEvent('sftp-op-done', {
             sessionId: c.sessionId,
             ok: !c.fail,
@@ -79,9 +88,12 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
       const uploads: string[] = [];
       const downloads: string[] = [];
       const downloadRemotes: string[] = [];
+      const fileWrites: Array<{ path: string; content: string }> = [];
       (win as { __uploads?: string[] }).__uploads = uploads;
       (win as { __downloads?: string[] }).__downloads = downloads;
       (win as { __downloadRemotes?: string[] }).__downloadRemotes = downloadRemotes;
+      // Named apart from `__writes` (the terminal keystroke log).
+      (win as { __fileWrites?: typeof fileWrites }).__fileWrites = fileWrites;
 
       (win as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         // `getCurrentWebview()` reads these to scope the OS drag-drop listener.
@@ -170,6 +182,61 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
                 })
               , 0);
               completions.push({ sessionId, tid });
+              return Promise.resolve(null);
+            }
+            case 'sftp_read_range': {
+              // One page of a file for the panel's viewer, as the core
+              // reports it: the slice, the size, eof, and the NUL tell.
+              const { sessionId, path, offset, len } = args as {
+                sessionId: number;
+                path: string;
+                offset: number;
+                len: number;
+              };
+              const text = files[path] ?? '';
+              const data = text.slice(offset, offset + len);
+              setTimeout(
+                () =>
+                  fireEvent('file-range', {
+                    sessionId,
+                    path,
+                    offset,
+                    size: text.length,
+                    eof: offset + data.length >= text.length,
+                    binary: data.indexOf('\u0000') >= 0,
+                    data
+                  }),
+                0
+              );
+              return Promise.resolve(null);
+            }
+            case 'sftp_write': {
+              // The viewer's save: a transfer that lands like any other and
+              // replaces the in-memory content.
+              const { sessionId, remote: dest, content } = args as {
+                sessionId: number;
+                remote: string;
+                content: string;
+              };
+              fileWrites.push({ path: dest, content });
+              const tid = ++nextTransfer;
+              setTimeout(
+                () =>
+                  fireEvent('transfer-progress', {
+                    sessionId,
+                    transferId: tid,
+                    done: 4,
+                    total: content.length
+                  }),
+                0
+              );
+              completions.push({
+                sessionId,
+                tid,
+                finish: () => {
+                  files[dest] = content;
+                }
+              });
               return Promise.resolve(null);
             }
             case 'sftp_cancel': {
@@ -507,4 +574,146 @@ test('a drop from the file manager uploads to the home directory', async ({ page
   await expect(page.getByLabel('transfer progress')).toContainText('dropped.txt');
   await page.evaluate(() => (window as never as { __completeTransfer: () => void }).__completeTransfer());
   await expect(await uploadsSent(page)).toEqual(['./dropped.txt']);
+});
+
+// ---- The docked file panel ---------------------------------------------------------
+
+// The panel aside, told apart from the monitor dock by its aria-label.
+function panel(page: Page) {
+  return page.locator('aside[aria-label="Remote files — web-1"]');
+}
+
+test('the file panel browses and edits without leaving the terminal', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+
+  // The strip's file button opens the docked panel; it lists the host's home.
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  const files = panel(page);
+  await expect(files).toBeVisible();
+  await expect(files.getByText('a.txt')).toBeVisible();
+  await expect(files.getByText('logs')).toBeVisible();
+
+  // A folder row navigates; the path line follows.
+  await files.getByTitle('logs', { exact: true }).click();
+  await expect(files.getByText('archive')).toBeVisible();
+  await files.getByTitle('..', { exact: true }).click();
+  await expect(files.getByText('a.txt')).toBeVisible();
+
+  // A file row opens the viewer; the edit saves back over the same machinery.
+  await files.getByTitle('a.txt', { exact: true }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  await expect(viewer).toContainText('alpha');
+  await viewer.getByRole('button', { name: 'Edit', exact: true }).click();
+  await viewer.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('gamma\n');
+  await viewer.getByRole('button', { name: 'Save', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'Overwrite remote file' });
+  await confirm.getByRole('button', { name: 'Save', exact: true }).click();
+
+  // The write reports in the terminal's own transfer strip, then lands.
+  const strip = page.getByLabel('transfer progress');
+  await expect(strip).toContainText('Writing');
+  await page.evaluate(() => (window as never as { __completeTransfer: () => void }).__completeTransfer());
+  await expect(viewer).toContainText('saved');
+  const sent = await page.evaluate(
+    () => (window as unknown as { __fileWrites: Array<{ path: string; content: string }> }).__fileWrites
+  );
+  expect(sent).toEqual([{ path: './a.txt', content: 'gamma\n' }]);
+
+  // Close the viewer: the panel and the terminal are both still there — the
+  // whole round trip happened without leaving the terminal page.
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(viewer).toHaveCount(0);
+  await expect(files).toBeVisible();
+  await expect(page.locator('.xterm')).toBeVisible();
+});
+
+test('the panel resizes by drag and by keyboard, and remembers the size', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  const files = panel(page);
+  await expect(files).toBeVisible();
+
+  const before = (await files.boundingBox())!.width;
+  const handle = files.getByRole('button', {
+    name: 'Drag to resize the panel; left and right arrows adjust'
+  });
+
+  // Keyboard: two arrow nudges (24px each, plus any rounding).
+  await handle.click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  const keyed = (await files.boundingBox())!.width;
+  expect(keyed - before).toBeGreaterThanOrEqual(48);
+
+  // Pointer: drag the inner edge out, and the size persists on release.
+  const box = await handle.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 2, box!.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 102, box!.y + 100, { steps: 5 });
+  await page.mouse.up();
+  const dragged = (await files.boundingBox())!.width;
+  expect(dragged - keyed).toBeGreaterThanOrEqual(90);
+  const saved = await page.evaluate(() => localStorage.getItem('omnyssh-file-panel'));
+  expect(saved).toContain(`"size":${Math.round(dragged)}`);
+});
+
+test('the panel docks left or bottom, wherever the user puts it', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  const files = panel(page);
+  await expect(files).toBeVisible();
+
+  // Left: a tall column hugging the app's sidebar.
+  const left = await files.boundingBox();
+  expect(left).not.toBeNull();
+  expect(left!.height).toBeGreaterThan(600);
+
+  await files.getByRole('button', { name: 'Dock to the bottom' }).click();
+  const bottom = await files.boundingBox();
+  expect(bottom).not.toBeNull();
+  // Bottom: a wide row under the terminal, near the foot of the window.
+  expect(bottom!.width).toBeGreaterThan(left!.width + 200);
+  expect(bottom!.y).toBeGreaterThan(left!.y + 300);
+
+  // And back, remembered on the spot.
+  await files.getByRole('button', { name: 'Dock to the left' }).click();
+  const back = await files.boundingBox();
+  expect(back!.width).toBeLessThan(bottom!.width);
+
+  // The hide chevron puts it away; the strip button brings it back.
+  await files.getByRole('button', { name: 'Hide the file panel' }).click();
+  await expect(files).toHaveCount(0);
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  await expect(files).toBeVisible();
+});
+
+test('the panel follows the active terminal tab', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  const files = panel(page);
+  await expect(files.getByText('a.txt')).toBeVisible();
+
+  // Walk the first tab's panel into a subfolder, so its listing is distinct.
+  await files.getByTitle('logs', { exact: true }).click();
+  await expect(files.getByText('archive')).toBeVisible();
+
+  // A second terminal on the same host takes the wheel: the panel rebinds to
+  // that tab's own hidden session, back at its home listing.
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByTitle('sh on web-1').click();
+  // Both tabs carry the same label; what matters is the panel rebinding to the
+  // new tab's own session, back at its home listing.
+  await expect(
+    page.getByRole('button', { name: 'web-1 · terminal', exact: true })
+  ).toHaveCount(2);
+  await expect(files.getByText('a.txt')).toBeVisible();
+  await expect(files.getByText('archive')).toHaveCount(0);
 });
