@@ -510,6 +510,7 @@ export default <Record<keyof typeof en, string>>{
   // ---- 终端 ----
   'monitor.aria': '服务器监控：{name}',
   'monitor.hide': '收起监控栏',
+  'monitor.resizeWidth': '监控栏宽度：拖动或用方向键微调',
   'terminal.find.placeholder': '在终端中查找…',
   'terminal.find.aria': '在终端中查找',
   'terminal.find.previous': '上一个匹配',

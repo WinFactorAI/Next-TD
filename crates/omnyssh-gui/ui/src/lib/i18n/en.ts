@@ -521,6 +521,7 @@ export default {
   // ---- Terminal ----
   'monitor.aria': 'Server monitor: {name}',
   'monitor.hide': 'Hide the monitor panel',
+  'monitor.resizeWidth': 'Monitor panel width: drag, or the arrow keys to nudge',
   'terminal.find.placeholder': 'Find in terminal…',
   'terminal.find.aria': 'Find in terminal',
   'terminal.find.previous': 'Previous match',

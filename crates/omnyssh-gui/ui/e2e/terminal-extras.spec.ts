@@ -304,3 +304,34 @@ test('a terminal can override the global look for itself only', async ({ page })
   await expect(popover2.getByRole('combobox', { name: 'Terminal colors' })).toHaveValue('nord');
   await expect(popover2.getByRole('combobox', { name: 'Font' })).toHaveValue('Hack');
 });
+
+test('the monitor dock resizes by drag and keyboard, and remembers', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+
+  const dock = page.getByRole('complementary', { name: 'Server monitor: web-1' });
+  await expect(dock).toBeVisible();
+  await expect(dock).toHaveCSS('width', '288px');
+
+  // Keyboard: the inner edge is a focusable button; the arrows nudge it.
+  const handle = page.getByRole('button', { name: 'Monitor panel width: drag, or the arrow keys to nudge' });
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(dock).toHaveCSS('width', '312px');
+  await page.keyboard.press('ArrowRight');
+  await expect(dock).toHaveCSS('width', '288px');
+  // Clamped, not runaway: far past the band lands on its edge.
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await expect(dock).toHaveCSS('width', '560px');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('omnyssh-monitor-width'))).toBe('560');
+
+  // Pointer: dragging the inner edge left widens live, persists on release.
+  const box = await handle.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x - 80, box!.y + box!.height / 2, { steps: 4 });
+  await expect(dock).toHaveCSS('width', '560px', 'still clamped at the band edge');
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('omnyssh-monitor-width'))).toBe('560');
+});

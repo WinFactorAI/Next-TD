@@ -9,6 +9,7 @@
 import { serverTabs } from '$lib/stores/serverTabs';
   import { terminalPrefs } from '$lib/stores/terminalPrefs';
   import { monitorPanel } from '$lib/stores/monitorPanel';
+import { monitorWidth } from '$lib/stores/monitorWidth';
   import { terminalOverrides } from '$lib/stores/terminalOverrides';
   import { sidebarCollapsed } from '$lib/stores/ui';
   import { streamerMode } from '$lib/stores/streamer';
@@ -35,6 +36,7 @@ import { serverTabs } from '$lib/stores/serverTabs';
     void serverTabs.hydrate();
     void terminalPrefs.hydrate();
     void monitorPanel.hydrate();
+    void monitorWidth.hydrate();
     void terminalOverrides.hydrate();
     void sidebarCollapsed.hydrate();
     void streamerMode.hydrate();
