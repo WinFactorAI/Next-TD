@@ -13,6 +13,8 @@
   import { formatBytes, formatDate, type Pane, type PaneSide } from '$lib/stores/sftp';
   import { maskText } from '$lib/stores/streamer';
   import { t } from '$lib/i18n';
+  import { fuzzyFilter } from '$lib/fuzzy';
+  import SearchResults from '$lib/components/SearchResults.svelte';
 
   let {
     title,
@@ -24,7 +26,9 @@
     onToggleMark,
     onPreview,
     onDragStart,
-    toolbar
+    toolbar,
+    search,
+    onDeepSearch
   }: {
     title: string;
     side: PaneSide;
@@ -38,7 +42,25 @@
     onPreview: (entry: FileEntryDto) => void;
     onDragStart?: (entry: FileEntryDto, event: PointerEvent) => void;
     toolbar?: Snippet;
+    /** A deep search in flight over this pane's root; `hits: null` = none. */
+    search?: { hits: FileEntryDto[] | null; searching: boolean; error: string | null };
+    /** Present only where a deep search can run (the remote side). */
+    onDeepSearch?: (fragment: string) => void;
   } = $props();
+
+  // The instant filter: typed characters narrow the listing in place. It is
+  // pane-local state, dropped the moment the listing moves elsewhere.
+  let filter = $state('');
+  let lastPath: string | null | undefined;
+  $effect(() => {
+    if (pane.path !== lastPath) {
+      lastPath = pane.path;
+      filter = '';
+    }
+  });
+  const shown = $derived(
+    filter.trim() ? fuzzyFilter(filter, pane.entries, (e) => e.name) : pane.entries
+  );
 
   const rowBase =
     'flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition ' +
@@ -73,10 +95,51 @@
         <span class="shrink-0">{$t('sftp.loading')}</span>
       {/if}
     </div>
+    <div class="mt-1.5 flex items-center gap-1.5">
+      <input
+        bind:value={filter}
+        class="min-w-0 flex-1 rounded bg-surface-inset px-2 py-1 text-xs text-fg outline-none
+          focus-visible:ring-2 focus-visible:ring-focus placeholder:text-faint"
+        placeholder={$t('sftp.search.placeholder')}
+        aria-label={title}
+      />
+      {#if onDeepSearch}
+        <button
+          type="button"
+          class="shrink-0 rounded p-1 text-faint transition hover:text-fg
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus
+            disabled:opacity-50"
+          disabled={!filter.trim() || search?.searching}
+          title={$t('sftp.search.deep')}
+          onclick={() => onDeepSearch(filter.trim())}
+        >
+          <Icon name="search" size={13} />
+        </button>
+      {/if}
+    </div>
   </header>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
-    {#if pane.error}
+    {#if search && (search.searching || search.hits !== null)}
+      {@const hits = search.hits ?? []}
+      <div class="flex items-center justify-between gap-2 px-2 pb-2">
+        <p class="min-w-0 truncate text-xs text-muted">
+          {#if search.searching}
+            {$t('sftp.search.searching')}
+          {:else if hits.length === 0}
+            {$t('sftp.search.none')}
+          {:else}
+            {$t('sftp.search.results', { n: hits.length, path: pane.path })}
+          {/if}
+        </p>
+        {#if search.error}
+          <p class="shrink-0 text-xs text-status-crit">{$maskText(search.error)}</p>
+        {/if}
+      </div>
+      {#if !search.searching && hits.length > 0}
+        <SearchResults hits={hits} onPick={(e) => (e.isDir ? onNavigate(e) : onPreview(e))} />
+      {/if}
+    {:else if pane.error}
       <p class="px-2 py-6 text-center text-sm text-status-crit">{$maskText(pane.error)}</p>
     {:else if pane.loading && pane.entries.length === 0}
       <p class="px-2 py-6 text-center text-sm text-faint">{$t('sftp.loading')}</p>
@@ -93,7 +156,7 @@
         <span class={modifiedCol}>{$t('sftp.col.modified')}</span>
       </div>
       <ul class="space-y-0.5 transition-opacity {pane.loading ? 'opacity-50' : ''}">
-        {#each pane.entries as entry, i (i)}
+        {#each shown as entry, i (i)}
           {@const isParent = entry.name === '..'}
           {@const marked = pane.marked.has(entry.path)}
           {@const dropHere = dropActive && entry.isDir && dropDir === entry.path}

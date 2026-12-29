@@ -40,11 +40,12 @@
     tunnelStart,
     tunnelStop,
     fetchApiAssets,
+    saveSyncedKey,
     fetchApiCommands,
     importApiData,
     listSnippets
   } from '$lib/ipc/commands';
-  import { buildSyncInputs, syncSnippets } from '$lib/apiImport';
+  import { buildAssetRows, buildSyncInputs, materializeKeys, syncSnippets } from '$lib/apiImport';
   import type { ImportSummaryDto } from '$lib/bindings';
   import { isGroupHotkey, isRefreshHotkey } from '$lib/stores/ui';
   import { beginKeySetup, dismissKeySetup } from '$lib/stores/keySetup';
@@ -110,11 +111,16 @@
       for (const server of $apiServers) {
         try {
           const [assets, commands] = await Promise.all([
-            fetchApiAssets(server.url, server.token),
+            fetchApiAssets(server.url, server.token, server.secretKey),
             fetchApiCommands(server.url, server.token)
           ]);
+          const rows = buildAssetRows(assets.items, new Set(existing.keys()), server.defaultUser);
+          const keyPaths = await materializeKeys(
+            rows.filter((r) => r.importable),
+            saveSyncedKey
+          );
           const res = await importApiData(
-            buildSyncInputs(assets.items, existing, server.defaultUser, server.id),
+            buildSyncInputs(assets.items, existing, server.defaultUser, server.id, keyPaths),
             syncSnippets(commands.items, server.id)
           );
           summary.hostsAdded += res.hostsAdded;

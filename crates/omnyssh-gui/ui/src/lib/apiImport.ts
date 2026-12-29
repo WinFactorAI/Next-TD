@@ -102,15 +102,17 @@ export function buildCommandRows(
 
 /** The host payload a picked asset row imports as, attributed to the API
  *  server entry `apiServer` when given — the dashboard's per-server tabs key
- *  on it. */
-export function assetToHostInput(row: AssetRow, apiServer?: string): HostInputDto {
+ *  on it. `keyPaths` carries the local paths a carried private key was
+ *  materialized to (see {@link materializeKeys}); without it a blank
+ *  `identityFile` preserves whatever the local host already has. */
+export function assetToHostInput(row: AssetRow, apiServer?: string, keyPaths?: Map<string, string>): HostInputDto {
   return {
     name: row.hostName,
     hostname: row.asset.hostname.trim(),
     user: row.user,
     port: row.asset.port ?? 22,
-    identityFile: undefined,
-    password: undefined,
+    identityFile: keyPaths?.get(row.hostName),
+    password: row.asset.password?.trim() || undefined,
     // `?.` — a backend DTO once omitted empty tags from the wire format; the
     // run must never die on a missing optional-ish array again.
     tags: row.asset.tags?.slice() ?? [],
@@ -148,15 +150,33 @@ export function buildSyncInputs(
   assets: ApiAssetDto[],
   existingUsers: ReadonlyMap<string, string>,
   defaultUser: string,
-  apiServer?: string
+  apiServer?: string,
+  keyPaths?: Map<string, string>
 ): HostInputDto[] {
   const rows = buildAssetRows(assets, new Set(existingUsers.keys()), defaultUser);
   return rows
     .filter((r) => r.importable)
     .map((r) => {
       const user = r.user || existingUsers.get(r.hostName) || '';
-      return assetToHostInput(user === r.user ? r : { ...r, user }, apiServer);
+      return assetToHostInput(user === r.user ? r : { ...r, user }, apiServer, keyPaths);
     });
+}
+
+/** Lands every carried private key on disk, keyed by the import's host name:
+ *  a key that fails to land fails the import, instead of silently producing a
+ *  host that cannot log in. Credentials-less rows cost nothing. */
+export async function materializeKeys(
+  rows: AssetRow[],
+  write: (hostName: string, pem: string) => Promise<string>
+): Promise<Map<string, string>> {
+  const paths = new Map<string, string>();
+  for (const row of rows) {
+    if (!row.importable) continue;
+    const pem = row.asset.privateKey?.trim();
+    if (!pem) continue;
+    paths.set(row.hostName, await write(row.hostName, pem));
+  }
+  return paths;
 }
 
 /** The all-commands counterpart of {@link buildSyncInputs}: every command

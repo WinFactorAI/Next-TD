@@ -16,7 +16,7 @@ use omnyssh_core::ssh::sftp::{
 };
 
 use crate::bridge;
-use crate::dto::FileEntryDto;
+use crate::dto::{FileEntryDto, SearchHitDto};
 use crate::error::CommandError;
 use crate::state::GuiState;
 
@@ -58,6 +58,35 @@ pub async fn sftp_open(
     let session_id = state.register_sftp(manager);
     tauri::async_runtime::spawn(bridge::forward_sftp_events(app, session_id, rx));
     Ok(session_id)
+}
+
+/// Fuzzy search by name under a remote root, recursively, one `find` round
+/// trip beside the transfer queue. Hits come back ranked client-side.
+#[tauri::command]
+#[specta::specta]
+pub async fn sftp_search(
+    state: State<'_, GuiState>,
+    session_id: u64,
+    root: String,
+    fragment: String,
+) -> Result<Vec<SearchHitDto>, CommandError> {
+    let manager = state.sftp_manager(session_id).ok_or_else(|| CommandError {
+        message: format!("no file session {session_id}"),
+    })?;
+    let hits = manager
+        .search(&root, &fragment, 400)
+        .await
+        .map_err(|e| CommandError {
+            message: format!("{e:#}"),
+        })?;
+    Ok(hits
+        .into_iter()
+        .map(|h| SearchHitDto {
+            name: h.name,
+            path: h.path,
+            is_dir: h.is_dir,
+        })
+        .collect())
 }
 
 /// List a remote directory (tech-gui.md §4.2); the result arrives as `sftp-dir-listed`.

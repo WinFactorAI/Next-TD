@@ -47,6 +47,7 @@
     sftpDelete,
     sftpWrite,
     sftpCancel,
+    sftpSearch,
     listLocalDir,
     listLocalRoots,
     previewLocalFile
@@ -210,6 +211,49 @@
       refreshRemote(view.remote.path);
     }
   });
+  // A new listing replaces whatever the last search held on screen. The
+  // listing's identity is tracked in a plain variable: reading `search` here
+  // would make the effect clear the very search it watches for.
+  let seenListing: unknown;
+  $effect(() => {
+    if (!view) return;
+    const listing = `${view.remote.path}\u0000${view.remote.entries.length}`;
+    if (listing !== seenListing) {
+      seenListing = listing;
+      searchSeq++;
+      search = { hits: null, searching: false, error: null };
+    }
+  });
+
+  // --- Deep search over the remote root --------------------------------------------
+  // One search at a time: a new one supersedes the old, whose late answer is
+  // dropped by sequence. Navigating away clears the stage back to the listing.
+  let search = $state<{ hits: FileEntryDto[] | null; searching: boolean; error: string | null }>({
+    hits: null,
+    searching: false,
+    error: null
+  });
+  let searchSeq = 0;
+
+  async function deepSearch(fragment: string): Promise<void> {
+    const id = backendId;
+    const root = view?.remote.path;
+    if (id == null || root == null || !fragment) return;
+    const seq = ++searchSeq;
+    search = { hits: null, searching: true, error: null };
+    try {
+      const hits = await sftpSearch(id, root, fragment);
+      if (seq !== searchSeq) return;
+      search = {
+        hits: hits.map((h) => ({ name: h.name, path: h.path, size: 0, isDir: h.isDir, modified: null })),
+        searching: false,
+        error: null
+      };
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      search = { hits: [], searching: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
 
   function navigate(side: PaneSide, entry: FileEntryDto): void {
     if (side === 'local') void refreshLocal(entry.path);
@@ -687,6 +731,8 @@
         onToggleMark={(p) => toggleMark('remote', p)}
         onPreview={guarded((e) => preview('remote', e))}
         onDragStart={(entry, e) => startPress('remote', entry, e)}
+        {search}
+        onDeepSearch={(q) => void deepSearch(q)}
       >
         {#snippet toolbar()}
           <button

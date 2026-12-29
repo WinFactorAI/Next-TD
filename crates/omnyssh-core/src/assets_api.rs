@@ -20,6 +20,11 @@ const PAGE_SIZE: u32 = 1000;
 /// Safety cap on pagination: a server that lies about `total` must not loop us.
 const MAX_PAGES: u32 = 20;
 
+/// The marker a credential field carries when the server encrypted it
+/// (`enc1:` + base64 of nonce ‖ ciphertext ‖ tag, AES-256-GCM over a key
+/// derived from the shared secret). A field without it is plaintext.
+const ENC_PREFIX: &str = "enc1:";
+
 // ---------------------------------------------------------------------------
 // DTOs
 // ---------------------------------------------------------------------------
@@ -54,6 +59,15 @@ pub struct ApiAsset {
     pub port: Option<u16>,
     #[serde(default, alias = "account", alias = "user")]
     pub username: Option<String>,
+    /// The login password the server hands out. A credential like the key
+    /// below: inbound-only, blank reads as "none", and revealed from its
+    /// `enc1:` envelope when the server encrypts.
+    #[serde(default, alias = "pwd", deserialize_with = "flexible_secret")]
+    pub password: Option<String>,
+    /// A private key as PEM text, materialized into a local key file on
+    /// import. Same locality and non-display rules as `password`.
+    #[serde(default, alias = "privateKey", deserialize_with = "flexible_secret")]
+    pub private_key: Option<String>,
     #[serde(default, alias = "proto")]
     pub protocol: Option<String>,
     #[serde(default, deserialize_with = "flexible_tags")]
@@ -155,6 +169,159 @@ where
     }
 }
 
+/// Secrets arrive blank, or as the server's `-` sentinel, when the account
+/// has none recorded — either reads as `None`, so a re-sync never wipes a
+/// working local secret with an empty string.
+fn flexible_secret<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(match raw.as_deref().map(str::trim) {
+        Some(s) if s.is_empty() || s == "-" => None,
+        Some(s) => Some(s.to_owned()),
+        None => None,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Credential envelopes (`enc1:`)
+// ---------------------------------------------------------------------------
+
+/// The AES-256-GCM key a shared secret derives to: SHA-256 of the secret as
+/// configured on the server — the same derivation both sides agree on, and a
+/// string the wire never carries.
+fn secret_key(shared: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(shared.as_bytes()).into()
+}
+
+/// Seals `plain` the way the server does, so tests can round-trip the real
+/// envelope shape: `enc1:` + base64(12-byte nonce ‖ ciphertext ‖ tag).
+#[cfg(test)]
+pub(crate) fn seal_secret(plain: &str, shared: &str) -> String {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use aes_gcm::{Aes256Gcm, Nonce};
+    use base64::Engine;
+
+    let key = secret_key(shared);
+    let cipher = Aes256Gcm::new((&key).into());
+    // A deterministic nonce is fine here: this helper only shapes test
+    // envelopes, it is not the server's sealing code.
+    let nonce_bytes: [u8; 12] = key[..12].try_into().expect("12 bytes");
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let sealed = cipher
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plain.as_bytes(),
+                aad: &[],
+            },
+        )
+        .expect("AES-GCM encrypt");
+    let mut wire = nonce_bytes.to_vec();
+    wire.extend_from_slice(&sealed);
+    format!(
+        "{ENC_PREFIX}{}",
+        base64::engine::general_purpose::STANDARD.encode(wire)
+    )
+}
+
+/// Opens one credential field. Plaintext passes through untouched (a server
+/// may encrypt gradually); every other shape fails loudly — an envelope with
+/// no key configured, or one the key cannot open, is a configuration problem
+/// the user must hear about, not a silent drop that surfaces later as a
+/// mysteriously wrong password.
+fn open_secret(field: &str, value: &str, key: Option<&[u8; 32]>) -> Result<String> {
+    let Some(envelope) = value.strip_prefix(ENC_PREFIX) else {
+        return Ok(value.to_owned());
+    };
+    let key = key.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the {field} is encrypted (enc1) but no credential encryption key is configured"
+        )
+    })?;
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    use aes_gcm::{Aes256Gcm, Nonce};
+    use base64::Engine;
+
+    let wire = base64::engine::general_purpose::STANDARD
+        .decode(envelope.trim())
+        .with_context(|| format!("the {field}'s enc1 envelope is not valid base64"))?;
+    if wire.len() < 13 {
+        bail!("the {field}'s enc1 envelope is too short to hold a nonce and a tag");
+    }
+    let (nonce, sealed) = wire.split_at(12);
+    let plain = Aes256Gcm::new(key.into())
+        .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad: &[] })
+        .map_err(|_| anyhow::anyhow!("the {field}'s enc1 envelope did not open — the credential encryption key differs from the server's"))?;
+    String::from_utf8(plain).with_context(|| format!("the {field}'s decrypted value is not UTF-8"))
+}
+
+/// Reveals one optional credential: `None` stays `None`, anything else opens.
+fn reveal(field: &str, value: Option<&str>, key: Option<&str>) -> Result<Option<String>> {
+    let key = key.map(str::trim).filter(|k| !k.is_empty()).map(secret_key);
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(value) => Ok(Some(open_secret(field, value, key.as_ref())?)),
+    }
+}
+
+/// Materializes one synced PEM key on this machine: it lands as
+/// `~/.ssh/omnyssh-sync-<host>.key` with 0600 permissions, written atomically
+/// (a temp file renamed into place — a half-written key is never visible),
+/// and only after the PEM shape is checked, so garbage never destroys a
+/// working key. An identical key already on disk is left untouched — its
+/// timestamp is not the user's to churn. Returns the path for the host's
+/// `identity_file`.
+pub fn materialize_synced_key(host_name: &str, pem: &str) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let pem = pem.trim();
+    if !pem.starts_with("-----BEGIN") || !pem.contains("-----END") {
+        bail!("the asset's privateKey is not PEM private key text");
+    }
+    let ssh = dirs::home_dir()
+        .map(|home| home.join(".ssh"))
+        .context("no home directory for the synced key")?;
+    std::fs::create_dir_all(&ssh).with_context(|| format!("cannot create {}", ssh.display()))?;
+    // The host name is user text; the file name it becomes is not.
+    let safe: String = host_name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_path = ssh.join(format!("omnyssh-sync-{safe}.key"));
+    if let Ok(existing) = std::fs::read_to_string(&final_path) {
+        if existing.trim() == pem {
+            return Ok(final_path);
+        }
+    }
+    let tmp = ssh.join(format!(".omnyssh-sync-{safe}.key.tmp"));
+    let write = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(format!("{pem}\n").as_bytes())?;
+        file.flush()?;
+        file.sync_all()
+    })();
+    write.with_context(|| format!("cannot write {}", tmp.display()))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("cannot chmod {}", tmp.display()))?;
+    #[cfg(not(unix))]
+    std::fs::set_permissions(&tmp, std::fs::Permissions::readonly(false))
+        .with_context(|| format!("cannot prepare {}", tmp.display()))?;
+    std::fs::rename(&tmp, &final_path).context("cannot move the synced key into place")?;
+    Ok(final_path)
+}
+
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
@@ -163,6 +330,9 @@ where
 pub struct ApiClient {
     base: String,
     token: String,
+    /// The shared secret the server seals credential fields with, when one is
+    /// configured. Never sent in any request or response.
+    secret_key: Option<String>,
     http: reqwest::Client,
 }
 
@@ -170,6 +340,13 @@ impl ApiClient {
     /// `base_url` is the server root (`http://host:8088`); a trailing slash is
     /// tolerated, anything but http(s) is refused.
     pub fn new(base_url: &str, token: &str) -> Result<Self> {
+        Self::with_secret(base_url, token, None)
+    }
+
+    /// [`ApiClient::new`] with the shared secret the server encrypts
+    /// credentials with. An empty secret is none: the server's plaintext
+    /// fields still pass through.
+    pub fn with_secret(base_url: &str, token: &str, shared_secret: Option<&str>) -> Result<Self> {
         let base = base_url.trim().trim_end_matches('/').to_owned();
         if !base.starts_with("http://") && !base.starts_with("https://") {
             bail!("server address must start with http:// or https://");
@@ -182,6 +359,10 @@ impl ApiClient {
         Ok(Self {
             base,
             token: token.to_owned(),
+            secret_key: shared_secret
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
             http,
         })
     }
@@ -207,10 +388,21 @@ impl ApiClient {
             let envelope: Envelope<ApiAsset> = self.get_json("/api/v1/my-assets", &query).await?;
             let page_len = envelope.items.len();
             batch.total = envelope.total;
-            for asset in envelope.items {
+            for mut asset in envelope.items {
                 if asset.hostname.as_deref().unwrap_or("").trim().is_empty() {
                     batch.skipped += 1;
                 } else {
+                    // Credentials first, failures loud (see open_secret).
+                    asset.password = reveal(
+                        "password",
+                        asset.password.as_deref(),
+                        self.secret_key.as_deref(),
+                    )?;
+                    asset.private_key = reveal(
+                        "privateKey",
+                        asset.private_key.as_deref(),
+                        self.secret_key.as_deref(),
+                    )?;
                     batch.items.push(asset);
                 }
             }
@@ -318,6 +510,89 @@ fn should_stop(pages_done: u32, last_page_len: usize, seen: usize, total: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_round_trips_and_a_wrong_key_says_so() {
+        let sealed = seal_secret("s3cret", "shared");
+        assert!(sealed.starts_with("enc1:"));
+        // The right shared secret opens it.
+        assert_eq!(
+            reveal("password", Some(&sealed), Some("shared"))
+                .unwrap()
+                .as_deref(),
+            Some("s3cret")
+        );
+        // A different secret cannot, and the error names the field.
+        let wrong = reveal("password", Some(&sealed), Some("other")).unwrap_err();
+        assert!(wrong.to_string().contains("password"), "{wrong:#}");
+        // No secret configured at all is its own loud error.
+        let bare = reveal("privateKey", Some(&sealed), None).unwrap_err();
+        assert!(
+            bare.to_string().contains("no credential encryption key"),
+            "{bare:#}"
+        );
+        // Plaintext passes through untouched; blank reads as none.
+        assert_eq!(
+            reveal("password", Some("hunter2"), Some("shared"))
+                .unwrap()
+                .as_deref(),
+            Some("hunter2")
+        );
+        assert_eq!(reveal("password", Some("   "), None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_synced_key_lands_as_a_0600_file_and_stays_when_identical() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Point HOME at the temp dir so nothing real is touched.
+        let home = dir.path().to_path_buf();
+        let old_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &home);
+
+        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+        let path = materialize_synced_key("web-1", pem).expect("materialized");
+        assert!(path.ends_with(".ssh/omnyssh-sync-web-1.key"), "{path:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), pem);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "private");
+        }
+
+        // Host names with separators cannot escape the .ssh dir.
+        let odd = materialize_synced_key("../evil name", pem).expect("materialized");
+        assert!(
+            odd.ends_with(".ssh/omnyssh-sync-.._evil_name.key"),
+            "{odd:?}"
+        );
+
+        // An identical rewrite leaves the file's timestamp alone; a changed
+        // key replaces it; garbage refuses to touch anything.
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        materialize_synced_key("web-1", pem).expect("materialized again");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+        materialize_synced_key(
+            "web-1",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nnew\n-----END OPENSSH PRIVATE KEY-----",
+        )
+        .expect("replaced");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\nnew\n"));
+        assert!(materialize_synced_key("web-1", "not pem").is_err());
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("BEGIN"),
+            "refusal kept the key"
+        );
+
+        match old_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+    }
 
     #[test]
     fn base_url_normalization() {

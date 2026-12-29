@@ -11,9 +11,10 @@
   import { hosts } from '$lib/stores/hosts';
   import { snippets } from '$lib/stores/snippets';
   import { lastError } from '$lib/stores/notifications';
-  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets } from '$lib/ipc/commands';
+  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets, saveSyncedKey } from '$lib/ipc/commands';
   import {
     assetToHostInput,
+    materializeKeys,
     buildAssetRows,
     buildCommandRows,
     commandToSnippet,
@@ -51,7 +52,7 @@
       // the store stays empty until the Snippets screen is visited, which would
       // misflag every local command as new and pick it for import.
       const [assets, commands, localSnippets] = await Promise.all([
-        fetchApiAssets(server.url, server.token),
+        fetchApiAssets(server.url, server.token, server.secretKey),
         fetchApiCommands(server.url, server.token),
         listSnippets().catch(() => $snippets)
       ]);
@@ -119,9 +120,11 @@
     importing = true;
     importError = null;
     try {
-      const hostInputs = assetRows
-        .filter((r) => pickedAssets.has(r.key))
-        .map((r) => assetToHostInput(r, server.id));
+      // Carried keys land on disk first: a key that fails to land fails the
+      // import, instead of producing a host that cannot log in.
+      const picked = assetRows.filter((r) => pickedAssets.has(r.key));
+      const keyPaths = await materializeKeys(picked, saveSyncedKey);
+      const hostInputs = picked.map((r) => assetToHostInput(r, server.id, keyPaths));
       const snippetInputs = commandRows
         .filter((r) => pickedCommands.has(r.key))
         .map((r) => commandToSnippet(r, server.id));

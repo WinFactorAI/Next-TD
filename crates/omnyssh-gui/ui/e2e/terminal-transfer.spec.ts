@@ -145,6 +145,22 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
               );
               return Promise.resolve(null);
             }
+            case 'sftp_search': {
+              // The deep search, shaped like the core's find pipeline.
+              const { root, fragment } = args as { root: string; fragment: string };
+              const frag = fragment.toLowerCase();
+              const hits: Array<{ name: string; path: string; isDir: boolean }> = [];
+              const walk = (entries: Entry[]): void => {
+                for (const e of entries) {
+                  if (e.name !== '..' && e.name.toLowerCase().includes(frag)) {
+                    hits.push({ name: e.name, path: e.path, isDir: e.isDir });
+                  }
+                  if (e.isDir && e.name === 'logs') walk(logs);
+                }
+              };
+              walk(root === '.' || root === './' ? home : root === './logs' ? logs : []);
+              return Promise.resolve(hits);
+            }
             case 'sftp_upload': {
               const { sessionId, remote } = args as { sessionId: number; remote: string };
               uploads.push(remote);
@@ -716,4 +732,29 @@ test('the panel follows the active terminal tab', async ({ page }) => {
   ).toHaveCount(2);
   await expect(files.getByText('a.txt')).toBeVisible();
   await expect(files.getByText('archive')).toHaveCount(0);
+});
+
+test('the file panel filters the listing and deep-searches subfolders', async ({ page }) => {
+  await boot(page);
+  await openTerminal(page);
+  await page.getByRole('button', { name: 'Browse and edit remote files' }).click();
+  const files = panel(page);
+  await expect(files).toBeVisible();
+
+  // Typing narrows the listing in place.
+  const box = files.getByPlaceholder('Filter, or search subfolders');
+  await box.fill('txt');
+  await expect(files.getByText('a.txt')).toBeVisible();
+  await expect(files.getByText('logs')).toHaveCount(0);
+
+  // The deep search reaches into subfolders the listing never showed.
+  await box.fill('arch');
+  await files.getByTitle('Search subfolders recursively').click();
+  await expect(files.getByText('1 matches under .')).toBeVisible();
+  await expect(files.getByRole('button', { name: 'archive' })).toBeVisible();
+
+  // Clicking the directory hit navigates into it; the stage returns to a listing.
+  await files.getByRole('button', { name: 'archive' }).click();
+  await expect(files.getByText('..')).toBeVisible();
+  await expect(files.getByText('1 matches under .')).toHaveCount(0);
 });

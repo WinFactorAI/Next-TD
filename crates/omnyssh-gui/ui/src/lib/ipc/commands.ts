@@ -15,6 +15,7 @@ import type {
   TerminalBytes,
   TraySupportDto,
   UpdateConfigDto,
+  SearchHitDto,
   UpdateInfoDto
 } from '$lib/bindings';
 
@@ -326,15 +327,56 @@ export async function testApiServer(url: string, token: string): Promise<ApiPing
   return res.data;
 }
 
-/** Every asset the token can see, all pages walked server-side. */
+/** Every asset the token can see, all pages walked server-side. The shared
+ *  `secretKey` opens the server's `enc1:` credential envelopes; an empty one
+ *  passes plaintext fields through. */
 export async function fetchApiAssets(
   url: string,
   token: string,
+  secretKey?: string,
   nameFilter?: string
 ): Promise<ApiAssetBatchDto> {
-  const res = await commands.fetchApiAssets(url, token, nameFilter ?? null);
+  const res = await commands.fetchApiAssets(url, token, secretKey || null, nameFilter ?? null);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
+}
+
+/** Fuzzy search by name under a remote root, recursively — one `find` round
+ *  trip beside the transfer queue. */
+export async function sftpSearch(
+  sessionId: number,
+  root: string,
+  fragment: string
+): Promise<SearchHitDto[]> {
+  const res = await commands.sftpSearch(sessionId, root, fragment);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Lands one synced PEM key on disk (0600, atomic); returns the path the
+ *  host's identityFile should point at. A refused write rejects. */
+export async function saveSyncedKey(hostName: string, pem: string): Promise<string> {
+  const res = await commands.saveSyncedKey(hostName, pem);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Whether the OS starts Next-TD at login — the OS's own registry, never a
+ *  remembered copy. */
+export async function autostartIsEnabled(): Promise<boolean> {
+  const res = await commands.autostartIsEnabled();
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+export async function autostartEnable(): Promise<void> {
+  const res = await commands.autostartEnable();
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+export async function autostartDisable(): Promise<void> {
+  const res = await commands.autostartDisable();
+  if (res.status === 'error') throw new Error(res.error.message);
 }
 
 /** Every command the token can see, all pages walked server-side. */

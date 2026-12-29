@@ -22,7 +22,7 @@ describe('apiServers store', () => {
 
   it('adds an entry: store, mirror, and canonical write', async () => {
     const servers = await fresh();
-    const id = servers.add({ name: 'Ops', url: 'http://localhost:8088', token: 'ntpat_x', defaultUser: 'deploy' });
+    const id = servers.add({ name: 'Ops', url: 'http://localhost:8088', token: 'ntpat_x', defaultUser: 'deploy', secretKey: '' });
     expect(id).toBeTruthy();
     expect(get(servers)).toHaveLength(1);
     expect(get(servers)[0].name).toBe('Ops');
@@ -35,9 +35,9 @@ describe('apiServers store', () => {
 
   it('updates one entry by id, leaving others untouched', async () => {
     const servers = await fresh();
-    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '' });
-    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '' });
-    servers.update(a, { name: 'A2', url: 'http://a2', token: 't1b', defaultUser: 'root' });
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '' });
+    servers.update(a, { name: 'A2', url: 'http://a2', token: 't1b', defaultUser: 'root', secretKey: '' });
     const list = get(servers);
     expect(list.map((s) => s.name)).toEqual(['A2', 'B']);
     expect(list[0].id).toBe(a);
@@ -46,8 +46,8 @@ describe('apiServers store', () => {
 
   it('removes one entry by id', async () => {
     const servers = await fresh();
-    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '' });
-    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '' });
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '' });
     servers.remove(a);
     expect(get(servers).map((s) => s.name)).toEqual(['B']);
   });
@@ -69,7 +69,7 @@ describe('apiServers store', () => {
     expect(get(servers)[0].name).toBe('Canonical');
 
     backend.get.mockResolvedValue([{ id: 'z', name: 'Stale', url: 'http://o', token: 't', defaultUser: '' }]);
-    servers.add({ name: 'Fresh', url: 'http://f', token: 't', defaultUser: '' });
+    servers.add({ name: 'Fresh', url: 'http://f', token: 't', defaultUser: '', secretKey: '' });
     await servers.hydrate();
     expect(get(servers).some((s) => s.name === 'Stale')).toBe(false);
   });
@@ -83,6 +83,6 @@ describe('apiServers store', () => {
         'garbage',
         null
       ])
-    ).toEqual([{ id: 'a', name: 'ok', url: 'http://a', token: 't', defaultUser: '' }]);
+    ).toEqual([{ id: 'a', name: 'ok', url: 'http://a', token: 't', defaultUser: '', secretKey: '' }]);
   });
 });

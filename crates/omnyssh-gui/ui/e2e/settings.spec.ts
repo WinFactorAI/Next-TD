@@ -68,6 +68,17 @@ async function boot(
               if (version === 'fails') return Promise.reject('no Tauri runtime');
               if (version === 'hangs') return new Promise(() => {});
               return Promise.resolve(installed);
+            // The OS registry, modelled in localStorage so it survives a reload.
+            case 'autostart_is_enabled':
+              return Promise.resolve(localStorage.getItem('e2e-autostart') === 'on');
+            case 'autostart_enable':
+              if (localStorage.getItem('e2e-autostart-refuse') === '1')
+                return Promise.reject({ message: 'not allowed by the OS' });
+              localStorage.setItem('e2e-autostart', 'on');
+              return Promise.resolve(null);
+            case 'autostart_disable':
+              localStorage.setItem('e2e-autostart', 'off');
+              return Promise.resolve(null);
             case 'set_tray_behavior':
               ((win.__tray ??= []) as unknown[]).push({ ...args });
               return Promise.resolve({ ...traySupport });
@@ -269,4 +280,30 @@ test.describe('on macOS', () => {
     await expect(page.getByRole('switch', { name: 'Close to the menu bar' })).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Minimize to tray' })).toHaveCount(0);
   });
+
+  test('the start-at-login switch reads the OS and flips optimistically', async ({ page }) => {
+    await boot(page, { fireUpdateOnBoot: false });
+    await page.getByRole('button', { name: 'Settings' }).click();
+
+    const sw = page.getByRole('switch', { name: 'Start at login' });
+    await expect(sw).toBeVisible();
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+
+    // The OS registry decides, so seeding it on before the switch reads still
+    // shows the truth after a reload.
+    await page.evaluate(() => localStorage.setItem('e2e-autostart', 'on'));
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('switch', { name: 'Start at login' })).toHaveAttribute('aria-checked', 'true');
+
+    // A flip asks the OS; a refusal reverts the switch and says why.
+    await page.evaluate(() => {
+      localStorage.setItem('e2e-autostart', 'off');
+      localStorage.setItem('e2e-autostart-refuse', '1');
+    });
+    await page.getByRole('switch', { name: 'Start at login' }).click();
+    await expect(page.getByText('The OS refused: not allowed by the OS')).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Start at login' })).toHaveAttribute('aria-checked', 'false');
+  });
 });
+

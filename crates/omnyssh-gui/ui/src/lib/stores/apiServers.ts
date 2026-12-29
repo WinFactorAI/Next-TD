@@ -14,6 +14,10 @@ export interface ApiServerEntry {
   token: string;
   /** Login user applied to imported assets that carry no username of their own. */
   defaultUser: string;
+  /** The shared secret the server seals credential fields (`enc1:`) with.
+   *  Stored in the clear beside the token — the same documented trade-off —
+   *  and never sent in any request or response. */
+  secretKey: string;
 }
 
 const LOCAL_KEY = 'omnyssh-api-servers';
@@ -29,7 +33,16 @@ export function readEntries(value: unknown): ApiServerEntry[] {
     const v = raw as Partial<Record<keyof ApiServerEntry, unknown>>;
     if (typeof v.id !== 'string' || typeof v.name !== 'string') return [];
     if (typeof v.url !== 'string' || typeof v.token !== 'string') return [];
-    return [{ id: v.id, name: v.name, url: v.url, token: v.token, defaultUser: typeof v.defaultUser === 'string' ? v.defaultUser : '' }];
+    return [
+      {
+        id: v.id,
+        name: v.name,
+        url: v.url,
+        token: v.token,
+        defaultUser: typeof v.defaultUser === 'string' ? v.defaultUser : '',
+        secretKey: typeof v.secretKey === 'string' ? v.secretKey : ''
+      }
+    ];
   });
 }
 

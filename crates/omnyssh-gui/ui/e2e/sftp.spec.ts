@@ -197,6 +197,23 @@ async function boot(
               }
               return Promise.resolve(withParent(path, local[path] ?? []));
             }
+            case 'sftp_search': {
+              // The deep search: a case-insensitive name match everywhere
+              // under the root, type-marked, like the core's find pipeline.
+              const { root, fragment } = args as { root: string; fragment: string };
+              const frag = fragment.toLowerCase();
+              const hits: Array<{ name: string; path: string; isDir: boolean }> = [];
+              const walk = (dir: string): void => {
+                for (const e of remote[dir] ?? []) {
+                  if (e.name.toLowerCase().includes(frag)) {
+                    hits.push({ name: e.name, path: e.path, isDir: e.isDir });
+                  }
+                  if (e.isDir && e.name !== '..') walk(e.path);
+                }
+              };
+              walk(root);
+              return Promise.resolve(hits.slice(0, 20));
+            }
             case 'sftp_open': {
               const sid = ++nextSession;
               setTimeout(() => fireEvent('sftp-connected', { sessionId: sid, hostName: args.hostName }), 0);
@@ -1173,4 +1190,36 @@ test('closing the viewer with unsaved edits asks before discarding', async ({ pa
     () => (window as unknown as { __writes: Array<{ path: string; content: string }> }).__writes
   );
   expect(sent).toEqual([]);
+});
+
+test('the remote pane filters as you type and deep-searches subfolders', async ({ page }) => {
+  await boot(page);
+  await page.getByTitle('files on web-1').click();
+
+  // The instant filter: typing narrows the listing in place, no round trip.
+  const box = page.locator('section[data-pane="remote"]').getByPlaceholder('Filter, or search subfolders');
+  await expect(box).toBeVisible();
+  await box.fill('conf');
+  const remotePane = page.locator('section[data-pane="remote"]');
+  await expect(remotePane.getByRole('button', { name: 'config.yml' })).toBeVisible();
+  await expect(remotePane.getByRole('button', { name: /var( |$)/ })).toHaveCount(0);
+  await expect(remotePane.getByRole('button', { name: 'ok.log' })).toHaveCount(0);
+
+  // Clearing restores the whole listing.
+  await box.fill('');
+  await expect(remotePane.getByRole('button', { name: /var( |$)/ })).toBeVisible();
+
+  // The deep search: 🔍 runs find under the current folder; hits from any
+  // depth list with their paths, fuzzy-ranked by the client.
+  await box.fill('log');
+  await page.getByTitle('Search subfolders recursively').click();
+  await expect(page.getByText('1 matches under /')).toBeVisible();
+  await expect(remotePane.getByRole('button', { name: 'ok.log' })).toBeVisible();
+
+  // Clicking a directory hit navigates into it — the stage returns to a listing.
+  // A file hit opens the viewer (a directory hit would navigate instead).
+  await remotePane.getByRole('button', { name: 'ok.log' }).click();
+  const viewer = page.getByRole('dialog', { name: 'File viewer' });
+  await expect(viewer).toBeVisible();
+  await expect(viewer).toContainText('ok');
 });

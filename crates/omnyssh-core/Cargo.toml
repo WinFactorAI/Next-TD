@@ -51,6 +51,10 @@ sha2 = "0.10"
 flate2 = "1"
 tar = "0.4"
 self-replace = "1"
+# API-sync credential envelopes (`enc1:` AES-256-GCM fields): the AEAD itself
+# and the base64 armoring around nonce+ciphertext.
+aes-gcm = "0.10"
+base64 = "0.22"
 
 # The drive letters the local file panes can switch to. Already built for tokio.
 [target.'cfg(windows)'.dependencies]

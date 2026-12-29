@@ -18,6 +18,7 @@
   import { isMac } from '$lib/platform';
   import { offerUpdate } from '$lib/stores/update';
   import { lastError } from '$lib/stores/notifications';
+  import { autostart, hydrateAutostart, toggleAutostart } from '$lib/stores/autostart';
   import { checkUpdate, loadUpdateConfig, saveUpdateConfig, testApiServer } from '$lib/ipc/commands';
   import { installedVersion } from '$lib/ipc/appInfo';
   import { apiServers, type ApiServerEntry } from '$lib/stores/apiServers';
@@ -83,6 +84,7 @@
   let check = $state<CheckState>({ kind: 'idle' });
 
   onMount(async () => {
+    void hydrateAutostart();
     // Not awaited, so the update prefs never wait on it; a failed read leaves the row out.
     installedVersion().then((v) => (version = v), () => {});
     try {
@@ -149,6 +151,7 @@
   let formName = $state('');
   let formUrl = $state('');
   let formToken = $state('');
+  let formSecret = $state('');
   let formUser = $state('');
   let formError = $state<string | null>(null);
 
@@ -159,11 +162,13 @@
       formName = dialog.server.name;
       formUrl = dialog.server.url;
       formToken = dialog.server.token;
+      formSecret = dialog.server.secretKey;
       formUser = dialog.server.defaultUser;
     } else {
       formName = '';
       formUrl = '';
       formToken = '';
+      formSecret = '';
       formUser = '';
     }
   });
@@ -180,7 +185,7 @@
       formError = translate('settings.apiServers.formUrl');
       return;
     }
-    const entry = { name, url, token, defaultUser: formUser.trim() };
+    const entry = { name, url, token, defaultUser: formUser.trim(), secretKey: formSecret.trim() };
     if (serverDialog?.kind === 'edit') apiServers.update(serverDialog.server.id, entry);
     else apiServers.add(entry);
     serverDialog = null;
@@ -433,6 +438,16 @@
     <Surface class="p-5">
       <h2 class="mb-3 text-sm font-semibold">{$t('settings.window')}</h2>
       <div class="space-y-4">
+        {@render traySwitch(
+          $t('settings.window.autostart'),
+          $t('settings.window.autostart.hint'),
+          $autostart,
+          true,
+          () =>
+            void toggleAutostart((reason) =>
+              lastError.set(translate('settings.window.autostart.refused', { reason }))
+            )
+        )}
         {#if !isMac}
           {@render traySwitch(
             $t('settings.window.minimizeToTray'),
@@ -567,6 +582,11 @@
         <label class="block space-y-1 text-xs font-medium text-muted">
           <span>{$t('settings.apiServers.token')}</span>
           <input bind:value={formToken} type="password" class="{field} font-mono" placeholder="ntpat_…" autocomplete="off" />
+        </label>
+        <label class="block space-y-1 text-xs font-medium text-muted">
+          <span>{$t('settings.apiServers.secretKey')}</span>
+          <input bind:value={formSecret} type="password" class="{field} font-mono" autocomplete="off" />
+          <span class="block text-faint">{$t('settings.apiServers.secretKey.hint')}</span>
         </label>
         <label class="block space-y-1 text-xs font-medium text-muted">
           <span>{$t('settings.apiServers.defaultUser')}</span>

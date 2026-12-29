@@ -12,7 +12,9 @@
   import { sftp, formatBytes } from '$lib/stores/sftp';
   import { terminalFiles } from '$lib/stores/terminalFiles';
   import { filePanel, type FilePanelDock } from '$lib/stores/filePanel';
-  import { sftpWrite, sftpList } from '$lib/ipc/commands';
+  import { sftpWrite, sftpList, sftpSearch } from '$lib/ipc/commands';
+  import { fuzzyFilter } from '$lib/fuzzy';
+  import SearchResults from '$lib/components/SearchResults.svelte';
   import { lastError } from '$lib/stores/notifications';
   import { t } from '$lib/i18n';
 
@@ -23,6 +25,48 @@
   const view = $derived(backendId != null ? $sftp.get(backendId) : undefined);
   const pane = $derived(view?.remote);
   const entries = $derived(pane?.entries ?? []);
+
+  // The instant filter narrows the listing in place; a deep search (the 🔍
+  // button) runs `find` under the current folder and takes the stage until
+  // the panel moves or the listing refreshes.
+  let filter = $state('');
+  let lastPath: string | null | undefined;
+  $effect(() => {
+    if (pane?.path !== lastPath) {
+      lastPath = pane?.path;
+      filter = '';
+      search = { hits: null, searching: false, error: null };
+    }
+  });
+  const shown = $derived(
+    filter.trim() ? fuzzyFilter(filter, entries, (e) => e.name) : entries
+  );
+  let search = $state<{ hits: FileEntryDto[] | null; searching: boolean; error: string | null }>({
+    hits: null,
+    searching: false,
+    error: null
+  });
+  let searchSeq = 0;
+
+  async function deepSearch(fragment: string): Promise<void> {
+    const id = backendId;
+    const root = pane?.path;
+    if (id == null || !root || !fragment) return;
+    const seq = ++searchSeq;
+    search = { hits: null, searching: true, error: null };
+    try {
+      const hits = await sftpSearch(id, root, fragment);
+      if (seq !== searchSeq) return;
+      search = {
+        hits: hits.map((h) => ({ name: h.name, path: h.path, size: 0, isDir: h.isDir, modified: null })),
+        searching: false,
+        error: null
+      };
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      search = { hits: [], searching: false, error: errMsg(err) };
+    }
+  }
 
   // Being visible is the ask: open the hidden session if the tab lacks one.
   // Memoized in the store, so re-runs while it connects cost nothing.
@@ -183,15 +227,52 @@
     </button>
   </header>
 
+  <div class="flex shrink-0 items-center gap-1.5 border-b border-default px-2.5 pb-1.5 pt-1.5">
+    <input
+      bind:value={filter}
+      class="min-w-0 flex-1 rounded bg-surface-inset px-2 py-1 font-mono text-xs text-fg outline-none
+        focus-visible:ring-2 focus-visible:ring-focus placeholder:text-faint"
+      placeholder={$t('sftp.search.placeholder')}
+      aria-label={$t('terminal.files.title', { host: hostName })}
+    />
+    <button
+      type="button"
+      class="{iconBtn} disabled:opacity-50"
+      disabled={!filter.trim() || search.searching}
+      title={$t('sftp.search.deep')}
+      aria-label={$t('sftp.search.deep')}
+      onclick={() => void deepSearch(filter.trim())}
+    >
+      <Icon name="search" size={13} />
+    </button>
+  </div>
+
   <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-    {#if !pane || pane.loading}
+    {#if search.searching || search.hits !== null}
+      {@const hits = search.hits ?? []}
+      <p class="px-2 pb-2 text-center text-xs text-muted">
+        {#if search.searching}
+          {$t('sftp.search.searching')}
+        {:else if hits.length === 0}
+          {$t('sftp.search.none')}
+        {:else}
+          {$t('sftp.search.results', { n: hits.length, path: pane?.path ?? '' })}
+        {/if}
+      </p>
+      {#if search.error}
+        <p class="px-2 pb-2 text-center text-xs text-status-crit">{search.error}</p>
+      {/if}
+      {#if !search.searching && hits.length > 0}
+        <SearchResults hits={hits} onPick={(e) => (e.isDir ? enter(e.path) : (openFile = e))} />
+      {/if}
+    {:else if !pane || pane.loading}
       <p class="px-2 py-4 text-center text-xs text-muted">{$t('sftp.loading')}</p>
     {:else if pane.error}
       <p class="px-2 py-4 text-center text-xs text-status-crit">{pane.error}</p>
     {:else if entries.length === 0}
       <p class="px-2 py-4 text-center text-xs text-faint">{$t('sftp.emptyDir')}</p>
     {:else}
-      {#each entries as entry (entry.path)}
+      {#each shown as entry (entry.path)}
         <button
           type="button"
           class={rowBtn}

@@ -309,6 +309,18 @@ async sftpWrite(sessionId: number, remote: string, content: string) : Promise<Re
 }
 },
 /**
+ * Fuzzy search by name under a remote root, recursively, one `find` round
+ * trip beside the transfer queue. Hits come back ranked client-side.
+ */
+async sftpSearch(sessionId: number, root: string, fragment: string) : Promise<Result<SearchHitDto[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sftp_search", { sessionId, root, fragment }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Cancel the transfer this session is running (tech-gui.md §4.2). It stops at its
  * next step, and its `sftp-op-done` says it was cancelled.
  */
@@ -526,9 +538,9 @@ async testApiServer(url: string, token: string) : Promise<Result<ApiPingDto, Com
 /**
  * Every asset the token can see, all pages walked server-side.
  */
-async fetchApiAssets(url: string, token: string, nameFilter: string | null) : Promise<Result<ApiAssetBatchDto, CommandError>> {
+async fetchApiAssets(url: string, token: string, secretKey: string | null, nameFilter: string | null) : Promise<Result<ApiAssetBatchDto, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("fetch_api_assets", { url, token, nameFilter }) };
+    return { status: "ok", data: await TAURI_INVOKE("fetch_api_assets", { url, token, secretKey, nameFilter }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -555,6 +567,54 @@ async fetchApiCommands(url: string, token: string, nameFilter: string | null) : 
 async importApiData(hosts: HostInputDto[], snippets: SnippetDto[]) : Promise<Result<ImportSummaryDto, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("import_api_data", { hosts, snippets }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Materializes one synced PEM key: it lands as `~/.ssh/omnyssh-sync-<host>.key`
+ * with 0600 permissions, written atomically, and a write that would corrupt
+ * the file never happens (the PEM shape is checked first). An identical key
+ * already on disk is left untouched — its timestamp is not the user's to
+ * churn. Returns the path for the host's `identity_file`.
+ */
+async saveSyncedKey(hostName: string, pem: string) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_synced_key", { hostName, pem }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether the OS currently starts Next-TD at login.
+ */
+async autostartIsEnabled() : Promise<Result<boolean, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("autostart_is_enabled") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Registers the login item.
+ */
+async autostartEnable() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("autostart_enable") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Unregisters the login item.
+ */
+async autostartDisable() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("autostart_disable") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -633,7 +693,17 @@ export type ApiAssetBatchDto = { items: ApiAssetDto[]; skipped: number; total?: 
  * fallback display name, the username chain) is made frontend-side, so the
  * fields stay as raw as the server gave them.
  */
-export type ApiAssetDto = { name?: string | null; remark?: string | null; hostname: string; port?: number | null; username?: string | null; protocol?: string | null; tags: string[]; online?: boolean | null }
+export type ApiAssetDto = { name?: string | null; remark?: string | null; hostname: string; port?: number | null; username?: string | null; 
+/**
+ * The login password the server hands out. A credential: it rides the
+ * local webview only and never renders anywhere.
+ */
+password?: string | null; 
+/**
+ * A private key as PEM text, materialized into a local key file on
+ * import. Same locality and non-display rules as `password`.
+ */
+privateKey?: string | null; protocol?: string | null; tags: string[]; online?: boolean | null }
 /**
  * See [`ApiAssetBatchDto`].
  */
@@ -660,11 +730,6 @@ export type DiskDto = { mount: string; percent: number; usedKb: number; totalKb:
  * A background error surfaced to the user.
  */
 export type Error = { message: string }
-/**
- * A file or directory in an SFTP panel listing (tech-gui.md §4.1). Maps from the
- * core `FileEntry`; `path` is the absolute path the frontend marks entries by.
- * `modified` is Unix seconds, `null` when unknown.
- */
 export type FileEntryDto = { name: string; path: string; size: number; isDir: boolean; modified: number | null }
 /**
  * Preview bytes for a remote file (tech-gui.md §4.3). Stamped with `sessionId`; the
@@ -796,6 +861,14 @@ export type PasswordRequired = { requestId: number; hostName: string; login: str
  * A single process in the "top processes" panel (tech-gui.md §4.1).
  */
 export type ProcessDto = { name: string; cpuPercent: number; memPercent: number }
+/**
+ * A file or directory in an SFTP panel listing (tech-gui.md §4.1). Maps from the
+ * core `FileEntry`; `path` is the absolute path the frontend marks entries by.
+ * `modified` is Unix seconds, `null` when unknown.
+ * One deep-search hit under a remote root: the path and whether it is a
+ * directory (for the icon and the click action).
+ */
+export type SearchHitDto = { name: string; path: string; isDir: boolean }
 /**
  * A service detected on a host with its quick-scan metrics (tech-gui.md §4.1).
  */

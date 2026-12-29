@@ -21,8 +21,18 @@ const ASSETS = {
   items: [
     // Same name as the local host → "already local", starts unchecked.
     { name: 'web-1', hostname: 'web-1.example.com', port: 22, username: 'deploy', tags: ['prod'], online: true },
-    // New; no username of its own → the server's default user applies.
-    { name: 'db-1', hostname: '10.0.0.5', port: 2222, username: null, tags: [], online: null },
+    // New; no username of its own → the server's default user applies. The
+    // server hands its credentials out: password + PEM key ride the asset.
+    {
+      name: 'db-1',
+      hostname: '10.0.0.5',
+      port: 2222,
+      username: null,
+      tags: [],
+      online: null,
+      password: 'db-s3cret',
+      privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb2JmdXNjYXRlZA==\n-----END OPENSSH PRIVATE KEY-----'
+    },
     // Non-SSH → not importable, hidden from the pick list.
     { name: 'win-rdp', hostname: '10.0.0.9', port: 3389, username: 'admin', protocol: 'rdp', tags: [], online: null }
   ]
@@ -108,6 +118,15 @@ async function boot(
                 skipped: assets.skipped,
                 items: assets.items.map((a: Record<string, unknown>) => ({ ...a }))
               });
+            case 'save_synced_key': {
+              // The materializer: validate the PEM shape like the core does,
+              // and hand back the path the import points identityFile at.
+              const pem = (args.pem as string).trim();
+              if (!pem.startsWith('-----BEGIN') || !pem.includes('-----END')) {
+                return Promise.reject({ message: 'the asset\u2019s privateKey is not PEM private key text' });
+              }
+              return Promise.resolve(`/home/me/.ssh/omnyssh-sync-${args.hostName}.key`);
+            }
             case 'fetch_api_commands':
               if (deadServer && args.url === deadServer)
                 return Promise.reject({ message: 'connection refused (os error 61)' });
@@ -237,7 +256,15 @@ test('an API server can be added and its token tested', async ({ page }) => {
     JSON.parse(localStorage.getItem('omnyssh-api-servers') ?? '[]')
   );
   expect(mirrored).toEqual([
-    { id: expect.any(String), name: 'ops-bastion', url: 'http://localhost:8088', token: 'ntpat_test', defaultUser: 'root' }
+    {
+      id: expect.any(String),
+      name: 'ops-bastion',
+      url: 'http://localhost:8088',
+      token: 'ntpat_test',
+      defaultUser: 'root',
+      // The encryption key field exists but was left empty (encryption off).
+      secretKey: ''
+    }
   ]);
 });
 
@@ -417,4 +444,34 @@ test('no API servers configured, no sync button', async ({ page }) => {
   await boot(page);
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sync from API server' })).toHaveCount(0);
+});
+
+test('credentials the server hands out import with the host', async ({ page }) => {
+  await boot(page, { seedServer: true });
+  const section = page.getByRole('heading', { name: 'API servers' }).locator('..');
+
+  await section.getByRole('button', { name: 'Import' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import from API server' });
+  await expect(dialog).toBeVisible();
+
+  // db-1 is new (starts picked) and carries the server's credentials.
+  await dialog.getByRole('button', { name: 'Import 2 item(s)' }).click();
+  await expect(dialog.getByText('Import complete')).toBeVisible();
+
+  // The PEM became a local key file first, under the import's host name.
+  const keys = await calls(page, 'save_synced_key');
+  expect(keys).toHaveLength(1);
+  expect(keys[0].args.hostName).toBe('db-1');
+  expect((keys[0].args.pem as string).startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')).toBe(true);
+
+  // The host payload carries the password verbatim and points at that key.
+  const imports = await calls(page, 'import_api_data');
+  const db1 = (imports[0].args.hosts as Array<Record<string, unknown>>).find((h) => h.name === 'db-1');
+  expect(db1).toMatchObject({
+    password: 'db-s3cret',
+    identityFile: '/home/me/.ssh/omnyssh-sync-db-1.key'
+  });
+  // The credentials-less assets stay credential-less (secrets preserved, not wiped).
+  const web1 = (imports[0].args.hosts as Array<Record<string, unknown>>).find((h) => h.name === 'web-1');
+  expect(web1?.password ?? null).toBeNull();
 });

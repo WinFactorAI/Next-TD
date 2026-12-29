@@ -14,10 +14,25 @@ use crate::dto::{
 };
 use crate::error::CommandError;
 
-fn client(url: &str, token: &str) -> Result<ApiClient, CommandError> {
-    ApiClient::new(url, token).map_err(|e| CommandError {
+fn client(url: &str, token: &str, secret_key: Option<&str>) -> Result<ApiClient, CommandError> {
+    ApiClient::with_secret(url, token, secret_key).map_err(|e| CommandError {
         message: e.to_string(),
     })
+}
+
+/// Materializes one synced PEM key: it lands as `~/.ssh/omnyssh-sync-<host>.key`
+/// with 0600 permissions, written atomically, and a write that would corrupt
+/// the file never happens (the PEM shape is checked first). An identical key
+/// already on disk is left untouched — its timestamp is not the user's to
+/// churn. Returns the path for the host's `identity_file`.
+#[tauri::command]
+#[specta::specta]
+pub fn save_synced_key(host_name: String, pem: String) -> Result<String, CommandError> {
+    omnyssh_core::assets_api::materialize_synced_key(&host_name, &pem)
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|e| CommandError {
+            message: e.to_string(),
+        })
 }
 
 /// The core reports failures as `anyhow::Error`; this crate does not depend on
@@ -32,7 +47,7 @@ fn error(e: impl std::fmt::Display) -> CommandError {
 #[tauri::command]
 #[specta::specta]
 pub async fn test_api_server(url: String, token: String) -> Result<ApiPingDto, CommandError> {
-    client(&url, &token)?
+    client(&url, &token, None)?
         .ping()
         .await
         .map_err(error)
@@ -45,9 +60,10 @@ pub async fn test_api_server(url: String, token: String) -> Result<ApiPingDto, C
 pub async fn fetch_api_assets(
     url: String,
     token: String,
+    secret_key: Option<String>,
     name_filter: Option<String>,
 ) -> Result<ApiAssetBatchDto, CommandError> {
-    let batch = client(&url, &token)?
+    let batch = client(&url, &token, secret_key.as_deref())?
         .fetch_all_assets(name_filter.as_deref())
         .await
         .map_err(error)?;
@@ -66,7 +82,7 @@ pub async fn fetch_api_commands(
     token: String,
     name_filter: Option<String>,
 ) -> Result<ApiCommandBatchDto, CommandError> {
-    let batch = client(&url, &token)?
+    let batch = client(&url, &token, None)?
         .fetch_all_commands(name_filter.as_deref())
         .await
         .map_err(error)?;

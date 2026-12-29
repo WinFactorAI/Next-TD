@@ -12,6 +12,9 @@
     "core:window:allow-set-focus",
     "store:default",
     "dialog:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

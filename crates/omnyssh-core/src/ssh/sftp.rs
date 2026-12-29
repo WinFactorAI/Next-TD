@@ -331,13 +331,24 @@ async fn connect_sftp_channel(
 /// Manages a persistent SSH+SFTP background task.
 ///
 /// Use [`SftpManager::connect`] to create, [`SftpManager::send`] to enqueue
-/// commands, and [`SftpManager::disconnect`] for a clean shutdown.
-#[derive(Debug)]
+/// commands, and [`SftpManager::disconnect`] for a clean shutdown. Clone is a
+/// handle copy: the task behind it is shared, not duplicated.
+#[derive(Clone)]
 pub struct SftpManager {
     cmd_tx: mpsc::Sender<Queued>,
     /// Shared with the task rather than queued: the transfer to stop holds the queue
     /// until it ends.
     cancels: Arc<Cancels>,
+    /// The same login the SFTP task runs on: deep search runs `find` over its
+    /// own exec channel, beside the transfer queue instead of behind it.
+    /// `None` only in unit tests that build a shell of the manager.
+    ssh: Option<SshSession>,
+}
+
+impl std::fmt::Debug for SftpManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpManager").finish_non_exhaustive()
+    }
 }
 
 impl SftpManager {
@@ -360,6 +371,7 @@ impl SftpManager {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Queued>(64);
         let cancels = Arc::new(Cancels::default());
         let host_name = host.name.clone();
+        let ssh = session.clone();
 
         // `session` and `sftp` are owned by this async block.  If the task
         // panics, Rust's unwind machinery calls their Drop impls before the
@@ -376,7 +388,11 @@ impl SftpManager {
             tracing::info!("SFTP task for '{}' exited", host_name);
         });
 
-        Ok(Self { cmd_tx, cancels })
+        Ok(Self {
+            cmd_tx,
+            cancels,
+            ssh: Some(ssh),
+        })
     }
 
     /// Enqueues a command (fire-and-forget). Silently drops if the task exited.
@@ -396,6 +412,91 @@ impl SftpManager {
     pub fn disconnect(self) {
         self.send(SftpCommand::Disconnect);
     }
+}
+
+/// One deep-search hit: a path under the searched root, and whether it is a
+/// directory (for the icon and the click action).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+impl SftpManager {
+    /// Fuzzy search by name under `root`, recursively, one `find` round trip.
+    /// The fragment is matched case-insensitively as a substring server-side;
+    /// the client ranks the hits fuzzily (see the frontend's scorer).
+    ///
+    /// # Errors
+    /// When the command cannot run or the login's 30 s command budget runs out.
+    pub async fn search(
+        &self,
+        root: &str,
+        fragment: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SearchHit>> {
+        if fragment.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let ssh = self
+            .ssh
+            .as_ref()
+            .context("the search channel needs a live session")?;
+        let out = ssh
+            .run_command(&find_command(root, fragment, limit))
+            .await?;
+        Ok(parse_find(&out, root))
+    }
+}
+
+/// Single-quotes `value` for a POSIX shell word, the one quoting form no
+/// character escapes: what is inside is literal, `'` included.
+fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+/// The `find` pipeline that answers a deep search. The user's root and
+/// fragment ride as positional arguments (`$1`/`$2`), never inside the script
+/// text, so neither quoting nor content can break out. Heavy directories
+/// (`node_modules`, `.git`) are pruned, `-xdev` keeps the walk on one
+/// filesystem (an NFS mount behind a project must not decide the budget), and
+/// `head` ends the walk the moment the cap is reached.
+pub(crate) fn find_command(root: &str, fragment: &str, limit: usize) -> String {
+    let script = concat!(
+        "cd \"$1\" 2>/dev/null || exit 0; ",
+        "find . -xdev \\( -name node_modules -o -name .git \\) -prune -o -iname \"*$2*\" -print 2>/dev/null ",
+        "| head -n \"$3\" ",
+        "| while IFS= read -r p; do if [ -d \"$p\" ]; then printf 'd %s\\n' \"$p\"; else printf 'f %s\\n' \"$p\"; fi; done"
+    );
+    format!(
+        "sh -c '{script}' sh {} {} {}",
+        sh_quote(root),
+        sh_quote(fragment),
+        limit.max(1)
+    )
+}
+
+/// Parses the pipeline's `d path` / `f path` lines into hits under `root`.
+pub(crate) fn parse_find(out: &str, root: &str) -> Vec<SearchHit> {
+    let root = root.trim_end_matches('/');
+    out.lines()
+        .filter_map(|line| {
+            let (kind, rel) = line.split_at(line.find(' ')? + 1);
+            let is_dir = kind.starts_with('d');
+            let rel = rel.strip_prefix("./").unwrap_or(rel).trim();
+            // `.` is the searched root itself, not a hit inside it.
+            if rel.is_empty() || rel == "." {
+                return None;
+            }
+            let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
+            Some(SearchHit {
+                name,
+                path: format!("{root}/{rel}"),
+                is_dir,
+            })
+        })
+        .collect()
 }
 
 impl Drop for SftpManager {
@@ -1760,6 +1861,49 @@ pub async fn preview_local_file(path: &str) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_search_command_carries_user_text_as_arguments_only() {
+        let cmd = find_command("/data/proj'; rm -rf /", "na`me $HOME", 200);
+        // The script body is fixed text; the user's values only ever appear
+        // quoted as positional arguments.
+        assert!(cmd.starts_with("sh -c '"), "{cmd}");
+        assert!(cmd.contains("sh '/data/proj'\\''; rm -rf /'"), "{cmd}");
+        assert!(cmd.contains("'na`me $HOME'"), "{cmd}");
+        assert!(cmd.ends_with(" 200"), "{cmd}");
+        // The script addresses them as $1/$2, never inline.
+        assert!(cmd.contains("iname \"*$2*\""), "{cmd}");
+    }
+
+    #[test]
+    fn find_output_parses_into_hits_under_the_root() {
+        let hits = parse_find(
+            "f ./logs/app.log\nd ./src/deep/nested dir\nd .\nf ./plain.txt\ngarbage\n",
+            "/data",
+        );
+        assert_eq!(
+            hits,
+            vec![
+                SearchHit {
+                    name: "app.log".into(),
+                    path: "/data/logs/app.log".into(),
+                    is_dir: false
+                },
+                SearchHit {
+                    name: "nested dir".into(),
+                    path: "/data/src/deep/nested dir".into(),
+                    is_dir: true
+                },
+                SearchHit {
+                    name: "plain.txt".into(),
+                    path: "/data/plain.txt".into(),
+                    is_dir: false
+                },
+            ]
+        );
+        // A root with a trailing slash does not double it.
+        assert_eq!(parse_find("f ./a", "/x/")[0].path, "/x/a");
+    }
+
     use super::*;
 
     #[test]
@@ -2188,6 +2332,7 @@ mod tests {
         let manager = SftpManager {
             cmd_tx,
             cancels: Arc::default(),
+            ssh: None,
         };
         let cancels = Arc::clone(&manager.cancels);
         let cancelled = |sent| {

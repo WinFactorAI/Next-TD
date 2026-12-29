@@ -9,6 +9,7 @@ import {
   filterRows,
   hostDisplayName,
   isSshAsset,
+  materializeKeys,
   resolveUser,
   syncSnippets
 } from './apiImport';
@@ -74,6 +75,54 @@ describe('asset mapping', () => {
     });
     expect(input.password).toBeUndefined();
     expect(input.localForwards).toEqual([]);
+  });
+
+  it('credentials the server hands out ride the payload, blank reads as none', () => {
+    const [row] = buildAssetRows(
+      [asset({ name: 'web', password: 's3cret', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nx' })],
+      new Set(),
+      'root'
+    );
+    const withKeys = assetToHostInput(row, 'srv', new Map([['web', '/home/me/.ssh/omnyssh-sync-web.key']]));
+    expect(withKeys.password).toBe('s3cret');
+    expect(withKeys.identityFile).toBe('/home/me/.ssh/omnyssh-sync-web.key');
+    // No keyPaths (or a credentials-less asset): both stay undefined, so the
+    // backend's upsert preserves whatever the local host already has.
+    const bare = assetToHostInput(row);
+    expect(bare.identityFile).toBeUndefined();
+    const [blank] = buildAssetRows([asset({ name: 'db', password: '   ' })], new Set(), 'root');
+    expect(assetToHostInput(blank).password).toBeUndefined();
+  });
+});
+
+describe('materializeKeys', () => {
+  const rows = buildAssetRows(
+    [
+      asset({ name: 'web', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nweb' }),
+      asset({ name: 'db' }),
+      asset({ name: 'vnc', protocol: 'vnc', privateKey: '-----BEGIN x' })
+    ],
+    new Set(),
+    'root'
+  );
+
+  it('writes a key file per carried key, keyed by the import host name', async () => {
+    const wrote: Array<[string, string]> = [];
+    const paths = await materializeKeys(rows, async (hostName, pem) => {
+      wrote.push([hostName, pem]);
+      return `/k/${hostName}.key`;
+    });
+    expect(wrote).toEqual([['web', '-----BEGIN OPENSSH PRIVATE KEY-----\nweb']]);
+    expect(paths.get('web')).toBe('/k/web.key');
+    expect(paths.size).toBe(1);
+  });
+
+  it('a refused write rejects, so the import stops instead of landing keyless', async () => {
+    await expect(
+      materializeKeys(rows, async () => {
+        throw new Error('not PEM private key text');
+      })
+    ).rejects.toThrow('not PEM private key text');
   });
 });
 

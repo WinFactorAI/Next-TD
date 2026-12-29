@@ -277,6 +277,16 @@ pub struct SnippetDto {
 /// A file or directory in an SFTP panel listing (tech-gui.md §4.1). Maps from the
 /// core `FileEntry`; `path` is the absolute path the frontend marks entries by.
 /// `modified` is Unix seconds, `null` when unknown.
+/// One deep-search hit under a remote root: the path and whether it is a
+/// directory (for the icon and the click action).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHitDto {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntryDto {
@@ -699,6 +709,14 @@ pub struct ApiAssetDto {
     pub port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// The login password the server hands out. A credential: it rides the
+    /// local webview only and never renders anywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// A private key as PEM text, materialized into a local key file on
+    /// import. Same locality and non-display rules as `password`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
     // Plain on purpose: no `skip_serializing_if` (an omitted empty array
@@ -765,6 +783,8 @@ impl From<omnyssh_core::assets_api::ApiAsset> for ApiAssetDto {
             hostname: asset.hostname.unwrap_or_default(),
             port: asset.port,
             username: asset.username,
+            password: asset.password,
+            private_key: asset.private_key,
             protocol: asset.protocol,
             tags: asset.tags,
             online: asset.online,
@@ -827,6 +847,8 @@ mod tests {
             hostname: "10.0.0.58".to_owned(),
             port: Some(22),
             username: None,
+            password: None,
+            private_key: None,
             protocol: Some("ssh".to_owned()),
             tags: vec![],
             online: Some(false),

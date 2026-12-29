@@ -16,15 +16,18 @@ mod menu;
 mod state;
 mod tray;
 
-use commands::apisync::{fetch_api_assets, fetch_api_commands, import_api_data, test_api_server};
+use commands::apisync::{
+    fetch_api_assets, fetch_api_commands, import_api_data, save_synced_key, test_api_server,
+};
 use commands::auth::{answer_password, unlock_identity};
+use commands::autostart::{autostart_disable, autostart_enable, autostart_is_enabled};
 use commands::clipboard::read_clipboard;
 use commands::hosts::{delete_host, list_hosts, refresh_metrics, reload_hosts, save_host};
 use commands::keysetup::start_key_setup;
 use commands::sftp::{
     list_local_dir, list_local_roots, preview_local_file, sftp_cancel, sftp_close, sftp_delete,
     sftp_download, sftp_list, sftp_mkdir, sftp_open, sftp_preview, sftp_read_range, sftp_relay,
-    sftp_rename, sftp_upload, sftp_write,
+    sftp_rename, sftp_search, sftp_upload, sftp_write,
 };
 use commands::snippets::{delete_snippet, execute_snippet, list_snippets, save_snippet};
 use commands::terminal::{
@@ -123,6 +126,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sftp_preview,
             sftp_read_range,
             sftp_write,
+            sftp_search,
             sftp_cancel,
             sftp_close,
             list_local_dir,
@@ -143,7 +147,11 @@ fn specta_builder() -> Builder<tauri::Wry> {
             test_api_server,
             fetch_api_assets,
             fetch_api_commands,
-            import_api_data
+            import_api_data,
+            save_synced_key,
+            autostart_is_enabled,
+            autostart_enable,
+            autostart_disable
         ])
         .events(collect_events![
             events::HostsLoaded,
@@ -280,6 +288,13 @@ fn main() {
         // Native file/folder pickers for the terminal's upload and download (the
         // webview cannot open one itself).
         .plugin(tauri_plugin_dialog::init())
+        // Start with the computer: registered through the OS's own mechanism
+        // (a Launch Agent on macOS, a Run-key entry on Windows, the XDG
+        // autostart desktop file on Linux).
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         // Restores the window's size and position between launches; the flags keep it
         // away from everything that would touch the window itself (WINDOW_STATE_FLAGS).
         .plugin(

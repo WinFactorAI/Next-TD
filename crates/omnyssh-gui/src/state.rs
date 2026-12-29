@@ -445,6 +445,17 @@ impl GuiState {
         id
     }
 
+    /// A cloned handle to a live SFTP session, for the calls that need to
+    /// await on it (deep search) rather than enqueue into it. Unknown/closed
+    /// ids are `None`.
+    pub fn sftp_manager(&self, session_id: SessionId) -> Option<SftpManager> {
+        self.sftp
+            .lock()
+            .expect("sftp lock poisoned")
+            .get(&session_id)
+            .cloned()
+    }
+
     /// Enqueue a command to a live SFTP session. Unknown/closed ids are a no-op
     /// (fire-and-forget, mirroring the core's own model, §3.4).
     pub fn send_sftp(&self, session_id: SessionId, cmd: SftpCommand) {

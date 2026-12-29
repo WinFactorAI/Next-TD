@@ -19,6 +19,9 @@ export default {
   'settings.dashboard.refresh': 'Auto-refresh interval',
   'settings.dashboard.refresh.hint': 'How often the dashboard forces a metric refresh.',
   'settings.window': 'Window',
+  'settings.window.autostart': 'Start at login',
+  'settings.window.autostart.hint':
+    'Registers Next-TD with the OS\u2019s own login items; off never launches it.',
   'settings.window.minimizeToTray': 'Minimize to tray',
   'settings.window.minimizeToTray.wayland':
     'Not on Wayland, which never tells an app its window was minimized.',
@@ -55,6 +58,10 @@ export default {
   'settings.apiServers.name': 'Name',
   'settings.apiServers.url': 'Server address',
   'settings.apiServers.token': 'Access token',
+  'settings.apiServers.secretKey': 'Credential encryption key (optional)',
+  'settings.apiServers.secretKey.hint':
+    'The shared secret the server seals passwords and keys with (enc1). Never sent to the server.',
+  'settings.window.autostart.refused': 'The OS refused: {reason}',
   'settings.apiServers.defaultUser': 'Default login user',
   'settings.apiServers.defaultUser.hint': 'Used for imported assets that carry no username of their own.',
   'settings.apiServers.formRequired': 'Name, address and token are all required.',
@@ -276,6 +283,11 @@ export default {
 
   // ---- SFTP ----
   'sftp.loading': 'Loading…',
+  'sftp.search.placeholder': 'Filter, or search subfolders',
+  'sftp.search.deep': 'Search subfolders recursively',
+  'sftp.search.searching': 'Searching subfolders…',
+  'sftp.search.results': '{n} matches under {path}',
+  'sftp.search.none': 'No matches in any subfolder.',
   'sftp.emptyDir': 'Empty directory',
   'sftp.col.name': 'Name',
   'sftp.col.size': 'Size',
