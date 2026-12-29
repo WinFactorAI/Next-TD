@@ -56,11 +56,53 @@
   let columnsByTable = $state<Record<string, SqlColumnDto[]>>({});
   let loadingDb = $state<string | null>(null);
   let loadingTable = $state<string | null>(null);
-  let results = $state<SqlStatementResult[]>([]);
-  let activeResult = $state<number | null>(null);
-  let draft = $state('');
   let executing = $state(false);
   let historyOpen = $state(false);
+
+  // --- Query tabs ---------------------------------------------------------------
+  // One connection, many queries: each tab carries its own editor draft and
+  // its own result run (the DBeaver model). The connection, database and tree
+  // are shared — a USE on one tab is a USE for all, exactly like tabs in one
+  // terminal session share the shell.
+  interface QueryTab {
+    id: number;
+    draft: string;
+    results: SqlStatementResult[];
+    activeResult: number | null;
+  }
+
+  let nextQueryId = 1;
+  let queryTabs = $state<QueryTab[]>([{ id: 0, draft: '', results: [], activeResult: null }]);
+  let activeQueryId = $state(0);
+
+  const activeQuery = $derived(queryTabs.find((q) => q.id === activeQueryId) ?? queryTabs[0]);
+
+  function newQueryTab(): void {
+    const tab: QueryTab = { id: nextQueryId++, draft: '', results: [], activeResult: null };
+    queryTabs = [...queryTabs, tab];
+    activeQueryId = tab.id;
+  }
+
+  function closeQueryTab(id: number): void {
+    // Closing the last tab opens a fresh one — a query window without a tab
+    // has nothing to show, and an empty draft is the natural blank slate.
+    if (queryTabs.length === 1) {
+      queryTabs = [{ id: nextQueryId++, draft: '', results: [], activeResult: null }];
+      activeQueryId = queryTabs[0].id;
+      return;
+    }
+    const index = queryTabs.findIndex((q) => q.id === id);
+    queryTabs = queryTabs.filter((q) => q.id !== id);
+    if (activeQueryId === id) {
+      activeQueryId = queryTabs[Math.min(index, queryTabs.length - 1)].id;
+    }
+  }
+
+  /** Immutable per-tab field update: keeps the $state proxy assignment plain. */
+  function patchQuery(patch: Partial<QueryTab>): void {
+    if (!activeQuery) return;
+    queryTabs = queryTabs.map((q) => (q.id === activeQuery.id ? { ...q, ...patch } : q));
+  }
 
   $effect(() => {
     dbSelect = selectedDatabase ?? '';
@@ -137,12 +179,13 @@
   // Split → run sequentially → one result tab per statement; the run stops at
   // the first failure, the way a terminal session would abort a script.
   async function run(): Promise<void> {
-    if (!live || executing) return;
+    if (!live || !activeQuery || executing) return;
+    const draft = activeQuery.draft;
     const statements = splitSqlStatements(draft, live.connection.kind);
     if (statements.length === 0) return;
 
-    results = [];
-    activeResult = null;
+    const collected: SqlStatementResult[] = [];
+    patchQuery({ results: [], activeResult: null });
     executing = true;
     sqlHistory.record(draft);
     try {
@@ -150,39 +193,33 @@
         const id = allocateResultId();
         try {
           const result = await sqlExecute(live.handle, statement);
-          results = [
-            ...results,
-            {
-              id,
-              sql: statement,
-              status: 'ok' as const,
-              columns: result.columns,
-              rows: result.rows,
-              rowsAffected: result.rowsAffected ?? null,
-              durationMs: result.durationMs,
-              truncated: result.truncated,
-              error: ''
-            }
-          ];
+          collected.push({
+            id,
+            sql: statement,
+            status: 'ok' as const,
+            columns: result.columns,
+            rows: result.rows,
+            rowsAffected: result.rowsAffected ?? null,
+            durationMs: result.durationMs,
+            truncated: result.truncated,
+            error: ''
+          });
         } catch (e) {
-          results = [
-            ...results,
-            {
-              id,
-              sql: statement,
-              status: 'error' as const,
-              columns: [],
-              rows: [],
-              rowsAffected: null,
-              durationMs: 0,
-              truncated: false,
-              error: e instanceof Error ? e.message : String(e)
-            }
-          ];
-          activeResult = id;
+          collected.push({
+            id,
+            sql: statement,
+            status: 'error' as const,
+            columns: [],
+            rows: [],
+            rowsAffected: null,
+            durationMs: 0,
+            truncated: false,
+            error: e instanceof Error ? e.message : String(e)
+          });
+          patchQuery({ results: [...collected], activeResult: id });
           break;
         }
-        activeResult = id;
+        patchQuery({ results: [...collected], activeResult: id });
       }
     } finally {
       executing = false;
@@ -190,21 +227,20 @@
   }
 
   function closeResultTab(id: number): void {
-    const { list, fallbackActive } = closeResult(results, id);
-    results = list;
-    if (activeResult === id || !list.some((r) => r.id === activeResult)) {
-      activeResult = fallbackActive;
-    }
+    if (!activeQuery) return;
+    const { list, fallbackActive } = closeResult(activeQuery.results, id);
+    patchQuery({ results: list, activeResult: fallbackActive });
   }
 
   // Format with the running connection's dialect; without one, MySQL is the
   // default the editor started in. Lazy import: the formatter is only ever
   // needed on a click, never on first paint.
   async function format(): Promise<void> {
+    if (!activeQuery) return;
     const language = live?.connection.kind === 'postgres' ? 'postgresql' : 'mysql';
     try {
       const { format } = await import('sql-formatter');
-      draft = format(draft, { language });
+      patchQuery({ draft: format(activeQuery.draft, { language }) });
     } catch (e) {
       lastError.set(e instanceof Error ? e.message : String(e));
     }
@@ -369,7 +405,7 @@
                           class="w-full truncate rounded px-2 py-1.5 text-left font-mono text-xs text-fg hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                           title={entry.sql}
                           onclick={() => {
-                            draft = entry.sql;
+                            patchQuery({ draft: entry.sql });
                             historyOpen = false;
                           }}
                         >
@@ -393,7 +429,7 @@
           <button type="button" class={toolBtn} onclick={() => void format()}>
             {$t('sql.format')}
           </button>
-          <button type="button" class={toolBtn} onclick={() => (draft = '')}>
+          <button type="button" class={toolBtn} onclick={() => patchQuery({ draft: '' })}>
             {$t('sql.clear')}
           </button>
           <Button
@@ -408,14 +444,62 @@
         </div>
       </div>
 
+      <!-- Query tabs: one editor + result run each, the DBeaver model. The
+           strip hides while a single empty tab is all there is — a fresh
+           window should look like a fresh window, not a tab bar. -->
+      {#if queryTabs.length > 1 || (activeQuery && (activeQuery.draft !== '' || activeQuery.results.length > 0))}
+        <div class="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-default bg-surface px-2 py-1.5">
+          {#each queryTabs as tab, i (tab.id)}
+            <button
+              type="button"
+              class="group flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tab.id ===
+              activeQueryId
+                ? 'bg-surface-inset text-fg'
+                : 'text-muted hover:bg-surface-inset hover:text-fg'}"
+              aria-current={tab.id === activeQueryId ? 'true' : undefined}
+              onclick={() => (activeQueryId = tab.id)}
+            >
+              <span class="max-w-40 truncate">{$t('sql.queryTab', { n: tab.id + 1 })}</span>
+              <span
+                class="rounded p-0.5 text-faint opacity-0 transition hover:text-fg group-hover:opacity-100"
+                role="button"
+                tabindex="-1"
+                aria-label={$t('sql.closeQueryTab', { n: tab.id + 1 })}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  closeQueryTab(tab.id);
+                }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation();
+                    closeQueryTab(tab.id);
+                  }
+                }}
+              >
+                <Icon name="close" size={11} />
+              </span>
+            </button>
+          {/each}
+          <button
+            type="button"
+            class="shrink-0 rounded-md p-1 text-muted transition hover:bg-surface-inset hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            title={$t('sql.newQuery')}
+            aria-label={$t('sql.newQuery')}
+            onclick={newQueryTab}
+          >
+            <Icon name="plus" size={13} />
+          </button>
+        </div>
+      {/if}
+
       <!-- Editor above results, next-dbm's split. CodeEditor's doc effect no-ops
            when the text is unchanged, so onDoc's echo never resets the cursor.
            Font/size/contrast come from the Settings card and retheme in place. -->
       <div class="min-h-0 flex-1 overflow-hidden">
         <CodeEditor
-          doc={draft}
+          doc={activeQuery?.draft ?? ''}
           language={sqlLanguage}
-          onDoc={(text) => (draft = text)}
+          onDoc={(text) => patchQuery({ draft: text })}
           font={sqlEditorFontCss($sqlEditorPrefs)}
           fontSize={$sqlEditorPrefs.fontSize}
           contrast={$sqlEditorPrefs.colorScheme}
@@ -433,9 +517,9 @@
           onkeydown={onResultsHandleKey}
         ></button>
         <SqlResults
-          results={results}
-          activeResultId={activeResult}
-          onActivate={(id) => (activeResult = id)}
+          results={activeQuery?.results ?? []}
+          activeResultId={activeQuery?.activeResult ?? null}
+          onActivate={(id) => patchQuery({ activeResult: id })}
           onClose={closeResultTab}
         />
       </div>

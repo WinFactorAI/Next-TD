@@ -6,6 +6,21 @@ import { sessions, sessionLabel, sessionTitle, sessionStatusDot } from './sessio
 // §3.1). Ids are monotonic (never reused) and each session carries the backend
 // `termId` once `terminal_open` resolves; status drives the row dot.
 describe('sessions store', () => {
+  it('move reorders a row, clamping out-of-range targets', () => {
+    const a = sessions.spawn('terminal', 'web-1');
+    sessions.spawn('sftp', 'db-1');
+    sessions.spawn('sql', 'local');
+    // Move the first row to the end.
+    sessions.move(a.id, 99);
+    expect(get(sessions).map((s) => s.hostName)).toEqual(['db-1', 'local', 'web-1']);
+    // And back to the top; a same-position move is a no-op.
+    sessions.move(a.id, 0);
+    expect(get(sessions).map((s) => s.hostName)).toEqual(['web-1', 'db-1', 'local']);
+    sessions.move(a.id, 0);
+    expect(get(sessions).map((s) => s.hostName)).toEqual(['web-1', 'db-1', 'local']);
+    get(sessions).forEach((s) => sessions.close(s.id));
+  });
+
   it('spawns with connecting status and a fresh monotonic id', () => {
     const a = sessions.spawn('terminal', 'web-1');
     const b = sessions.spawn('sftp', 'db-1');

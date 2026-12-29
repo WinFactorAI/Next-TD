@@ -40,6 +40,45 @@
   // The session rows key their type icon off the kind; SQL's glyph is `database`.
   const kindIcon = (kind: SessionKind): IconName => (kind === 'sql' ? 'database' : kind);
 
+  // --- Session-row drag reorder -----------------------------------------------------
+  // The grip initiates a pointer-captured drag; the pointer's row becomes the
+  // drop target (drawn as an accent line above it), and the pointer-up commits
+  // one `sessions.move`. Clicks never reorder — only the grip can start one.
+  let drag = $state<{ id: number; fromIndex: number; toIndex: number } | null>(null);
+  let sessionListEl = $state<HTMLUListElement>();
+
+  function startRowDrag(e: PointerEvent, id: number, index: number): void {
+    if (e.button !== 0 || !sessionListEl) return;
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    drag = { id, fromIndex: index, toIndex: index };
+    const rowAt = (y: number): number => {
+      const list = sessionListEl;
+      if (!list) return -1;
+      const rows = [...list.querySelectorAll('li')];
+      return rows.findIndex((li) => {
+        const r = li.getBoundingClientRect();
+        return y >= r.top && y <= r.bottom;
+      });
+    };
+    const move = (ev: PointerEvent) => {
+      const target = rowAt(ev.clientY);
+      if (drag && target !== -1 && target !== drag.toIndex) {
+        drag = { ...drag, toIndex: target };
+      }
+    };
+    const finish = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      if (drag && drag.toIndex !== drag.fromIndex) sessions.move(drag.id, drag.toIndex);
+      drag = null;
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('lostpointercapture', finish);
+  }
+
   // Derived, so the labels re-resolve the moment the locale flips.
   const selectors: Selector[] = $derived([
     { kind: 'dashboard', label: $t('sidebar.dashboard'), icon: 'dashboard' },
@@ -116,10 +155,14 @@
     </ul>
 
     {#if $sessions.length > 0}
-      <ul class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto border-t border-default pt-2">
-        {#each $sessions as s (s.id)}
+      <ul bind:this={sessionListEl} class="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto border-t border-default pt-2">
+        {#each $sessions as s, index (s.id)}
           {@const active = $activeEntity.kind === 'session' && $activeEntity.id === s.id}
-          <li>
+          <!-- The accent line marks the drop target; the dragged row fades. -->
+          <li class="relative {drag?.id === s.id ? 'opacity-40' : ''}">
+            {#if drag && drag.toIndex === index && drag.fromIndex !== index}
+              <span class="absolute -top-0.5 left-1 right-1 z-10 h-0.5 rounded bg-accent"></span>
+            {/if}
             <div
               class="group relative {rowBase} {rowState(active)} {$sidebarCollapsed
                 ? 'justify-center'
@@ -149,6 +192,16 @@
                 {/if}
               </button>
               {#if !$sidebarCollapsed}
+                <button
+                  type="button"
+                  class="shrink-0 cursor-grab touch-none rounded p-0.5 opacity-0 transition group-hover:opacity-50
+                    hover:opacity-100 active:cursor-grabbing {focusRing}"
+                  title={$t('sidebar.reorderSession', { label: sessionLabel(s) })}
+                  aria-label={$t('sidebar.reorderSession', { label: sessionLabel(s) })}
+                  onpointerdown={(e) => startRowDrag(e, s.id, index)}
+                >
+                  <Icon name="grip" size={13} />
+                </button>
                 <button
                   type="button"
                   class="shrink-0 rounded p-1 opacity-60 transition hover:opacity-100 {focusRing}"

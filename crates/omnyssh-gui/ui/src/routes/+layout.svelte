@@ -19,6 +19,7 @@ import { monitorWidth } from '$lib/stores/monitorWidth';
   import { sqlHistory } from '$lib/stores/sqlHistory';
   import { sqlExplorerWidth, sqlResultsHeight } from '$lib/stores/sqlLayout';
   import { sqlEditorPrefs } from '$lib/stores/sqlEditorPrefs';
+  import { sessionRestore } from '$lib/stores/sessionRestore';
   import { trayBehavior, driveTray } from '$lib/stores/tray';
   import { dashboardView } from '$lib/stores/dashboardView';
   import { lastError } from '$lib/stores/notifications';
@@ -53,6 +54,13 @@ import { monitorWidth } from '$lib/stores/monitorWidth';
     void sqlExplorerWidth.hydrate();
     void sqlResultsHeight.hydrate();
     void sqlEditorPrefs.hydrate();
+    // Reopen the tabs that were open at quit (when enabled in Settings), then
+    // begin persisting the open-tab list. The localStorage mirrors already
+    // seeded both, so the reopen can run synchronously with the first paint.
+    void sessionRestore.hydrate().then(() => {
+      sessionRestore.restore();
+      sessionRestore.startCapture();
+    });
     // Force a metric refresh on the user's interval; re-arms when the interval changes.
     const stopRefresh = driveMetricsRefresh(() => {
       void refreshMetrics().catch(() => {});

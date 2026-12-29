@@ -20,6 +20,9 @@ export default <Record<keyof typeof en, string>>{
   'settings.dashboard.refresh.hint': '仪表盘强制刷新指标的频率。',
   'settings.window': '窗口',
   'settings.window.autostart': '开机自动启动',
+  'settings.window.sessionRestore': '启动时恢复会话标签',
+  'settings.window.sessionRestore.hint': '记住退出时打开的终端、SFTP 和 SQL 标签，下次启动自动重建并重新连接。',
+  'sidebar.reorderSession': '拖动调整 {label} 的顺序',
   'settings.window.autostart.hint': '通过系统自带的登录项机制注册；关闭后开机不启动。',
   'settings.window.minimizeToTray': '最小化到托盘',
   'settings.window.minimizeToTray.wayland': 'Wayland 不支持：系统不会通知应用窗口被最小化。',
@@ -686,4 +689,7 @@ export default <Record<keyof typeof en, string>>{
   'sql.sortBy': '按 {col} 排序',
   'sql.copyCell': '双击复制',
   'sql.copyFailed': '复制失败：{reason}',
+  'sql.queryTab': '查询 {n}',
+  'sql.closeQueryTab': '关闭查询 {n}',
+  'sql.newQuery': '新建查询',
 };

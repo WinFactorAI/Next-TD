@@ -34,6 +34,7 @@
     SQL_EDITOR_SCHEMES,
     type SqlEditorScheme
   } from '$lib/stores/sqlEditorPrefs';
+  import { sessionRestore } from '$lib/stores/sessionRestore';
   import ApiImportDialog from '$lib/components/ApiImportDialog.svelte';
 
   // --- API servers (asset/command import sources) ---------------------------------------
@@ -521,6 +522,13 @@
             void toggleAutostart((reason) =>
               lastError.set(translate('settings.window.autostart.refused', { reason }))
             )
+        )}
+        {@render traySwitch(
+          $t('settings.window.sessionRestore'),
+          $t('settings.window.sessionRestore.hint'),
+          $sessionRestore,
+          true,
+          () => sessionRestore.set(!$sessionRestore)
         )}
         {#if !isMac}
           {@render traySwitch(

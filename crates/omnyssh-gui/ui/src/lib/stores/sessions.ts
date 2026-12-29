@@ -62,6 +62,20 @@ function createSessions() {
     setStatus(id: number, status: SessionStatus): void {
       update((list) => list.map((s) => (s.id === id ? { ...s, status } : s)));
     },
+    /** Move one session's row to `toIndex` (the sidebar's drag reorder). The
+     *  index is clamped into range; a no-op move returns the same list. */
+    move(id: number, toIndex: number): void {
+      update((list) => {
+        const from = list.findIndex((s) => s.id === id);
+        if (from === -1) return list;
+        const target = Math.max(0, Math.min(list.length - 1, toIndex));
+        if (from === target) return list;
+        const next = [...list];
+        const [row] = next.splice(from, 1);
+        next.splice(target, 0, row);
+        return next;
+      });
+    },
     close(id: number): void {
       update((list) => list.filter((s) => s.id !== id));
     }

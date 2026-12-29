@@ -20,6 +20,10 @@ export default {
   'settings.dashboard.refresh.hint': 'How often the dashboard forces a metric refresh.',
   'settings.window': 'Window',
   'settings.window.autostart': 'Start at login',
+  'settings.window.sessionRestore': 'Reopen session tabs on launch',
+  'settings.window.sessionRestore.hint':
+    'Remembers the terminal, SFTP and SQL tabs that were open and reopens them (and reconnects) next launch.',
+  'sidebar.reorderSession': 'Reorder {label} by dragging',
   'settings.window.autostart.hint':
     'Registers Next-TD with the OS\u2019s own login items; off never launches it.',
   'settings.window.minimizeToTray': 'Minimize to tray',
@@ -701,4 +705,7 @@ export default {
   'sql.sortBy': 'Sort by {col}',
   'sql.copyCell': 'double-click to copy',
   'sql.copyFailed': 'Copy failed: {reason}',
+  'sql.queryTab': 'Query {n}',
+  'sql.closeQueryTab': 'Close query {n}',
+  'sql.newQuery': 'New query',
 } as const;
