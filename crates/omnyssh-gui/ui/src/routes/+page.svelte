@@ -4,8 +4,9 @@
      away — only visibility toggles. The list_hosts call feeds the status-bar count. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { listHosts } from '$lib/ipc/commands';
+  import { listHosts, sqlListConnections } from '$lib/ipc/commands';
   import { hosts } from '$lib/stores/hosts';
+  import { sqlConnections } from '$lib/stores/sqlClient';
   import { lastError } from '$lib/stores/notifications';
   import { activeEntity } from '$lib/stores/activeEntity';
   import { sessions } from '$lib/stores/sessions';
@@ -13,7 +14,7 @@
   import Dashboard from '$lib/screens/Dashboard.svelte';
   import Snippets from '$lib/screens/Snippets.svelte';
   import Settings from '$lib/screens/Settings.svelte';
-  import SqlClient from '$lib/screens/SqlClient.svelte';
+  import SqlSessionView from '$lib/screens/SqlSessionView.svelte';
   import TerminalView from '$lib/screens/TerminalView.svelte';
   import SftpView from '$lib/screens/SftpView.svelte';
   import HostMonitorDock from '$lib/components/HostMonitorDock.svelte';
@@ -26,6 +27,14 @@
       hosts.set(await listHosts());
     } catch (err) {
       lastError.set(err instanceof Error ? err.message : String(err));
+    }
+    // The SQL connections feed the dashboard's db cards and the palette's db
+    // picker; a failure here never blocks the host list above.
+    try {
+      sqlConnections.set(await sqlListConnections());
+    } catch {
+      // Backend-side or file error; the surfaces show an empty list and the
+      // dashboard's add-db flow can still surface a real error on save.
     }
   });
 
@@ -41,13 +50,12 @@
   // Keyed by tab: switching tabs remounts the panel onto the new tab's session,
   // dropping any open viewer — browse state lives in the sftp store and survives.
   const filePanelDock = $derived($filePanel.dock);
-  // A selector (Dashboard/Snippets/SQL) owns the overlay; a session owns the
+  // A selector (Dashboard/Snippets) owns the overlay; a session owns the
   // persistent layer. The two are mutually exclusive — the §2 exactly-one-active
   // invariant.
   const selectorActive = $derived(
     $activeEntity.kind === 'dashboard' ||
       $activeEntity.kind === 'snippets' ||
-      $activeEntity.kind === 'sql' ||
       $activeEntity.kind === 'settings'
   );
 </script>
@@ -63,6 +71,8 @@
         {#each $sessions as s (s.id)}
           {#if s.kind === 'terminal'}
             <TerminalView session={s} active={activeSessionId === s.id} />
+          {:else if s.kind === 'sql'}
+            <SqlSessionView session={s} active={activeSessionId === s.id} />
           {:else}
             <SftpView session={s} active={activeSessionId === s.id} />
           {/if}
@@ -77,8 +87,6 @@
                 <Dashboard />
               {:else if $activeEntity.kind === 'snippets'}
                 <Snippets />
-              {:else if $activeEntity.kind === 'sql'}
-                <SqlClient />
               {:else if $activeEntity.kind === 'settings'}
                 <Settings />
               {/if}
@@ -92,7 +100,7 @@
       {/if}
     </div>
 
-    {#if activeSession && $monitorPanel}
+    {#if activeSession && activeSession.kind !== 'sql' && $monitorPanel}
       <HostMonitorDock hostName={activeSession.hostName} />
     {/if}
   </div>

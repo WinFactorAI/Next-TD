@@ -29,6 +29,11 @@
     SCHEME_IDS,
     type TerminalScheme
   } from '$lib/stores/terminalPrefs';
+  import {
+    sqlEditorPrefs,
+    SQL_EDITOR_SCHEMES,
+    type SqlEditorScheme
+  } from '$lib/stores/sqlEditorPrefs';
   import ApiImportDialog from '$lib/components/ApiImportDialog.svelte';
 
   // --- API servers (asset/command import sources) ---------------------------------------
@@ -37,6 +42,13 @@
   type ServerDialog = { kind: 'add' } | { kind: 'edit'; server: ApiServerEntry };
   let serverDialog = $state<ServerDialog | null>(null);
   let importServer = $state<ApiServerEntry | null>(null);
+  // The SQL editor's scheme trio reuses the terminal's label wording.
+  const SQL_EDITOR_SCHEME_LABELS: Record<SqlEditorScheme, MessageKey> = {
+    follow: 'terminal.scheme.follow',
+    dark: 'terminal.scheme.dark',
+    light: 'terminal.scheme.light'
+  };
+
   // Typed key map: template-literal keys lose the MessageKey typing.
   const GLOBAL_SCHEME_LABELS: Record<TerminalScheme, MessageKey> = {
     follow: 'terminal.scheme.follow',
@@ -362,6 +374,68 @@
         </div>
 
         <p class="text-xs text-muted">{$t('settings.terminal.hint')}</p>
+      </div>
+    </Surface>
+
+    <!-- SQL editor: font, size and contrast, applied live to the query editor. -->
+    <Surface class="p-5">
+      <h2 class="mb-3 text-sm font-semibold">{$t('settings.sqlEditor')}</h2>
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-4">
+          <p class="text-sm">{$t('settings.sqlEditor.font')}</p>
+          <div class="flex min-w-0 items-center gap-3">
+            <span
+              class="hidden truncate text-xs text-faint sm:block"
+              style="font-family: {$sqlEditorPrefs.fontFamily || FONT_PRESETS[0].css}"
+            >Aa 常用 0O1l</span>
+            <Select
+              class="max-w-[11rem] rounded-lg bg-surface-inset px-2.5 py-1.5 text-sm text-fg outline-none
+                focus-visible:ring-2 focus-visible:ring-focus"
+              aria-label={$t('settings.sqlEditor.font')}
+              value={$sqlEditorPrefs.fontFamily}
+              onchange={(e) => sqlEditorPrefs.setFontFamily(e.currentTarget.value)}
+            >
+              {#each FONT_PRESETS as preset (preset.value)}
+                <option value={preset.value}>
+                  {preset.value === '' ? $t('settings.terminal.fontSystem') : preset.value}
+                </option>
+              {/each}
+            </Select>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-4">
+          <p class="text-sm">{$t('settings.sqlEditor.fontSize')}</p>
+          <div class="flex flex-wrap justify-end gap-1 rounded-xl bg-surface-inset p-1">
+            {#each FONT_SIZES as size (size)}
+              <button
+                type="button"
+                class="{seg} tabular-nums {segState($sqlEditorPrefs.fontSize === size)}"
+                aria-pressed={$sqlEditorPrefs.fontSize === size}
+                onclick={() => sqlEditorPrefs.setFontSize(size)}
+              >
+                {size}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-4">
+          <p class="text-sm">{$t('settings.sqlEditor.colorScheme')}</p>
+          <Select
+            class="max-w-[11rem] rounded-lg bg-surface-inset px-2.5 py-1.5 text-sm text-fg outline-none
+              focus-visible:ring-2 focus-visible:ring-focus"
+            aria-label={$t('settings.sqlEditor.colorScheme')}
+            value={$sqlEditorPrefs.colorScheme}
+            onchange={(e) => sqlEditorPrefs.setColorScheme(e.currentTarget.value as SqlEditorScheme)}
+          >
+            {#each SQL_EDITOR_SCHEMES as id (id)}
+              <option value={id}>{$t(SQL_EDITOR_SCHEME_LABELS[id])}</option>
+            {/each}
+          </Select>
+        </div>
+
+        <p class="text-xs text-muted">{$t('settings.sqlEditor.hint')}</p>
       </div>
     </Surface>
 

@@ -10,6 +10,7 @@
   import { hosts } from '$lib/stores/hosts';
   import { statuses } from '$lib/stores/statuses';
   import { sessions, sessionLabel, sessionStatusDot } from '$lib/stores/sessions';
+  import { sqlConnections } from '$lib/stores/sqlClient';
   import { activeEntity } from '$lib/stores/activeEntity';
   import { spawnSession } from '$lib/stores/navigation';
   import { streamerMode, displayHostname } from '$lib/stores/streamer';
@@ -21,7 +22,9 @@
   let query = $state('');
   let selected = $state(0);
 
-  const items = $derived(paletteItems($palette.mode, $hosts, $sessions, query));
+  const items = $derived(
+    paletteItems($palette.mode, $hosts, $sessions, query, $sqlConnections)
+  );
   // A value-stable key over the result set: unchanged by a background status flip (same
   // ids, new objects), so the reset effect below can ignore those (see the effect).
   const itemsSignature = $derived(paletteSignature(items));
@@ -30,7 +33,11 @@
   const firstCommand = $derived(items.findIndex((it) => it.kind === 'command'));
 
   const placeholder = $derived(
-    $palette.mode === 'pickHost' ? $t('palette.placeholder.pickHost') : $t('palette.placeholder.navigate')
+    $palette.mode === 'pickHost'
+      ? $t('palette.placeholder.pickHost')
+      : $palette.mode === 'pickDb'
+        ? $t('palette.placeholder.pickDb')
+        : $t('palette.placeholder.navigate')
   );
   // The navigator always lists its commands, so only a query can empty it.
   const emptyMessage = $derived(
@@ -38,7 +45,11 @@
       ? query
         ? $t('palette.empty.pickHostQuery')
         : $t('palette.empty.pickHost')
-      : $t('palette.empty.navigate')
+      : $palette.mode === 'pickDb'
+        ? query
+          ? $t('palette.empty.pickDbQuery')
+          : $t('palette.empty.pickDb')
+        : $t('palette.empty.navigate')
   );
 
   // Focus returns here when the overlay closes, so a keyboard user is not dropped to
@@ -86,6 +97,8 @@
     } else if (item.kind === 'command') {
       streamerMode.toggle();
       palette.close();
+    } else if (item.kind === 'connection') {
+      palette.chooseDb(item.connection);
     } else if ($palette.mode === 'pickHost') {
       palette.choose(item.host);
     } else {
@@ -205,13 +218,20 @@
               >
                 {#if item.kind === 'session'}
                   <StatusDot status={sessionStatusDot[item.session.status]} />
-                  <Icon name={item.session.kind} size={16} />
+                  <Icon name={item.session.kind === 'sql' ? 'database' : item.session.kind} size={16} />
                   <span class="min-w-0 flex-1 truncate">{sessionLabel(item.session)}</span>
                 {:else if item.kind === 'command'}
                   <Icon name="eye" size={16} />
                   <span class="min-w-0 flex-1 truncate">{$t(item.label)}</span>
                   <span class="shrink-0 font-mono text-xs {selected === i ? '' : 'text-faint'}">
                     {streamerChordLabel}
+                  </span>
+                {:else if item.kind === 'connection'}
+                  <Icon name="database" size={16} />
+                  <span class="min-w-0 flex-1 truncate font-medium">{item.connection.name}</span>
+                  <span class="shrink-0 truncate font-mono text-xs {selected === i ? '' : 'text-faint'}">
+                    {item.connection.kind === 'mySql' ? 'MySQL' : 'PostgreSQL'} ·
+                    {item.connection.host}:{item.connection.port}
                   </span>
                 {:else}
                   <StatusDot status={hostStatusDot($statuses.get(item.host.name))} />

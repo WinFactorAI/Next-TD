@@ -21,25 +21,34 @@
   import { support } from '$lib/stores/support';
   import { t } from '$lib/i18n';
 
-  // Action-first spawn (tech-gui.md §2): a spawner opens the host-picker, then creates
-  // a session of its kind for the chosen host. A dismissed picker spawns nothing.
+  // Action-first spawn (tech-gui.md §2): a spawner opens its picker, then creates a
+  // session of its kind for the choice. A dismissed picker spawns nothing. SQL picks
+  // a saved database connection; the others pick a host.
   async function pickAndSpawn(kind: SessionKind): Promise<void> {
+    if (kind === 'sql') {
+      const connection = await palette.pickDbConnection();
+      if (connection) spawnSession('sql', connection.name);
+      return;
+    }
     const host = await palette.pickHost();
     if (host) spawnSession(kind, host.name);
   }
 
-  type Selector = { kind: 'dashboard' | 'snippets' | 'sql'; label: string; icon: IconName };
+  type Selector = { kind: 'dashboard' | 'snippets'; label: string; icon: IconName };
   type Spawner = { kind: SessionKind; label: string; icon: IconName };
+
+  // The session rows key their type icon off the kind; SQL's glyph is `database`.
+  const kindIcon = (kind: SessionKind): IconName => (kind === 'sql' ? 'database' : kind);
 
   // Derived, so the labels re-resolve the moment the locale flips.
   const selectors: Selector[] = $derived([
     { kind: 'dashboard', label: $t('sidebar.dashboard'), icon: 'dashboard' },
-    { kind: 'snippets', label: $t('sidebar.snippets'), icon: 'snippets' },
-    { kind: 'sql', label: $t('sidebar.sql'), icon: 'database' }
+    { kind: 'snippets', label: $t('sidebar.snippets'), icon: 'snippets' }
   ]);
   const spawners: Spawner[] = $derived([
     { kind: 'sftp', label: $t('sidebar.sftp'), icon: 'sftp' },
-    { kind: 'terminal', label: $t('sidebar.terminal'), icon: 'terminal' }
+    { kind: 'terminal', label: $t('sidebar.terminal'), icon: 'terminal' },
+    { kind: 'sql', label: $t('sidebar.sql'), icon: 'database' }
   ]);
 
   const rowBase = 'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition';
@@ -83,7 +92,6 @@
             aria-current={$activeEntity.kind === sel.kind ? 'page' : undefined}
             onclick={() => {
               if (sel.kind === 'dashboard') activeEntity.selectDashboard();
-              else if (sel.kind === 'sql') activeEntity.selectSql();
               else activeEntity.selectSnippets();
             }}
           >
@@ -129,14 +137,14 @@
               >
                 {#if $sidebarCollapsed}
                   <span class="relative inline-flex shrink-0">
-                    <Icon name={s.kind} />
+                    <Icon name={kindIcon(s.kind)} />
                     <span class="absolute -right-1 -top-1">
                       <StatusDot status={sessionStatusDot[s.status]} size={7} />
                     </span>
                   </span>
                 {:else}
                   <StatusDot status={sessionStatusDot[s.status]} />
-                  <Icon name={s.kind} size={16} />
+                  <Icon name={kindIcon(s.kind)} size={16} />
                   <span class="min-w-0 flex-1 truncate">{sessionLabel(s)}</span>
                 {/if}
               </button>

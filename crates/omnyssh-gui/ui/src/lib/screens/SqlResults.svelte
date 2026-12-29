@@ -1,30 +1,79 @@
 <script lang="ts">
-  // The SQL screen's bottom pane: one tab per executed statement (next-dbm's
+  // The SQL session's bottom pane: one tab per executed statement (next-dbm's
   // multi-result model), a sticky-header grid for result sets, the affected
   // count for commands, and the statement + error for failures. Colour stays
   // reserved for state: an error tab's accent is the only chromatic element.
+  // Column headers sort (none → asc → desc), cells copy on double-click.
+  // Owned by the session view: the results and the active-tab id arrive as
+  // props (each SQL tab carries its own run), changes flow back through the
+  // callbacks.
   import { Icon, statusToken } from '$lib/theme';
-  import { t } from '$lib/i18n';
-  import {
-    closeResult as closeResultPure,
-    sqlActiveResult,
-    sqlResults,
-    type SqlStatementResult
-  } from '$lib/stores/sqlClient';
+  import { t, translate } from '$lib/i18n';
+  import { lastError } from '$lib/stores/notifications';
+  import type { SqlStatementResult } from '$lib/stores/sqlClient';
+  import { nextSortDir, sortResultRows, type SortDir } from './sqlResultGrid';
 
-  const tabs = $derived($sqlResults);
-  const active = $derived(tabs.find((r) => r.id === $sqlActiveResult) ?? null);
+  let {
+    results,
+    activeResultId,
+    onActivate,
+    onClose
+  }: {
+    /** This session's executed statements, newest run last (a $state proxy). */
+    results: SqlStatementResult[];
+    /** Which result tab is showing; null shows the empty pane. */
+    activeResultId: number | null;
+    onActivate: (id: number) => void;
+    onClose: (id: number) => void;
+  } = $props();
+
+  const tabs = $derived(results);
+  const active = $derived(tabs.find((r) => r.id === activeResultId) ?? null);
+
+  // The active tab's sort: `{ column, dir }` or null for server order. Sorts
+  // belong to a tab, so switching tabs drops the previous one's.
+  let sort = $state<{ column: number; dir: SortDir } | null>(null);
 
   function activate(id: number): void {
-    sqlActiveResult.set(id);
+    onActivate(id);
+    sort = null;
   }
 
-  function close(id: number): void {
-    const { list, fallbackActive } = closeResultPure($sqlResults, id);
-    sqlResults.set(list);
-    if ($sqlActiveResult === id || !list.some((r) => r.id === $sqlActiveResult)) {
-      sqlActiveResult.set(fallbackActive);
-    }
+  function toggleSort(column: number): void {
+    const dir = nextSortDir(sort?.column === column ? sort.dir : null);
+    sort = dir === null ? null : { column, dir };
+  }
+
+  // The rows as rendered: sorted when a header says so, verbatim otherwise.
+  const rows = $derived(
+    active && sort ? sortResultRows(active.rows, sort.column, sort.dir) : (active?.rows ?? [])
+  );
+
+  // --- Cell copy (double-click) -------------------------------------------------
+  // Single-click stays native text selection; double-click copies the whole
+  // cell and flashes it, the same affordance level as the terminal's
+  // selection-copy. A copy failure surfaces through the status bar.
+  let copiedKey = $state<string | null>(null);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function copyCell(row: number, column: number, value: string | null): void {
+    const text = value ?? 'NULL';
+    // The native double-click word selection would fight the flash highlight.
+    window.getSelection()?.removeAllRanges();
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        copiedKey = `${row}:${column}`;
+        if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => (copiedKey = null), 700);
+      })
+      .catch((err) =>
+        lastError.set(
+          translate('sql.copyFailed', {
+            reason: err instanceof Error ? err.message : String(err)
+          })
+        )
+      );
   }
 
   // Plural pick per the i18n module's plain-sibling convention.
@@ -50,7 +99,7 @@
         <button
           type="button"
           class="group flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tab.id ===
-          $sqlActiveResult
+          activeResultId
             ? 'bg-surface-inset text-fg'
             : 'text-muted hover:bg-surface-inset hover:text-fg'}"
           onclick={() => activate(tab.id)}
@@ -66,12 +115,12 @@
             aria-label="close"
             onclick={(e) => {
               e.stopPropagation();
-              close(tab.id);
+              onClose(tab.id);
             }}
             onkeydown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.stopPropagation();
-                close(tab.id);
+                onClose(tab.id);
               }
             }}
           >
@@ -95,23 +144,35 @@
               <tr>
                 <th class="border-b border-default px-2 py-1.5 text-right font-medium text-faint">#</th>
                 {#each tab.columns as col, i (i)}
-                  <th class="border-b border-default px-2 py-1.5 font-semibold text-fg" title={col}>
-                    {col}
+                  <th class="border-b border-default px-2 py-1.5 font-semibold text-fg">
+                    <!-- Header click cycles the sort; the arrow shows where it stands. -->
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      title={$t('sql.sortBy', { col })}
+                      aria-label={$t('sql.sortBy', { col })}
+                      onclick={() => toggleSort(i)}
+                    >
+                      <span class="max-w-64 truncate">{col}</span>
+                      {#if sort?.column === i}
+                        <Icon name={sort.dir === 'asc' ? 'arrow-up' : 'arrow-down'} size={11} />
+                      {/if}
+                    </button>
                   </th>
                 {/each}
               </tr>
             </thead>
             <tbody>
-              {#each tab.rows as row, r (r)}
+              {#each rows as row, r (r)}
                 <tr class="hover:bg-surface-inset">
                   <td class="border-b border-default px-2 py-1 text-right text-faint">{r + 1}</td>
                   {#each row as cell, c (c)}
                     <td
-                      class="max-w-96 truncate border-b border-default px-2 py-1 whitespace-nowrap {cell ===
-                      null
-                        ? 'text-faint italic'
-                        : 'text-fg'}"
-                      title={cellText(cell)}
+                      class="max-w-96 truncate border-b border-default px-2 py-1 whitespace-nowrap select-text
+                        {cell === null ? 'text-faint italic' : 'text-fg'}
+                        {copiedKey === `${r}:${c}` ? 'bg-accent text-accent-fg' : ''}"
+                      title="{cellText(cell)} — {$t('sql.copyCell')}"
+                      ondblclick={() => copyCell(r, c, cell)}
                     >
                       {cellText(cell)}
                     </td>

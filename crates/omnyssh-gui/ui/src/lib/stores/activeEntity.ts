@@ -8,7 +8,6 @@ import { writable } from 'svelte/store';
 export type ActiveEntity =
   | { kind: 'dashboard' }
   | { kind: 'snippets' }
-  | { kind: 'sql' }
   | { kind: 'settings' }
   | { kind: 'session'; id: number };
 
@@ -18,7 +17,6 @@ function createActiveEntity() {
     subscribe,
     selectDashboard: () => set({ kind: 'dashboard' }),
     selectSnippets: () => set({ kind: 'snippets' }),
-    selectSql: () => set({ kind: 'sql' }),
     selectSettings: () => set({ kind: 'settings' }),
     activateSession: (id: number) => set({ kind: 'session', id })
   };

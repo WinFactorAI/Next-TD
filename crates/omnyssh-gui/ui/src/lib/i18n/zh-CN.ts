@@ -48,6 +48,14 @@ export default <Record<keyof typeof en, string>>{
   'settings.terminal.colorScheme': '终端配色',
 
   'settings.terminal.hint': '对所有已打开终端即时生效并跨重启保留。任意终端内 ⌘+/⌘− 缩放（Windows/Linux 为 Ctrl），⌘0 重置。',
+  'dashboard.addDb': '添加数据库',
+  'dashboard.dbSection': '数据库',
+  'dashboard.dbCard.open': '打开 SQL 窗口',
+  'settings.sqlEditor': 'SQL 编辑器',
+  'settings.sqlEditor.font': '字体',
+  'settings.sqlEditor.fontSize': '字号',
+  'settings.sqlEditor.colorScheme': '编辑器配色',
+  'settings.sqlEditor.hint': '对 SQL 屏幕的编辑器即时生效并跨重启保留。「跟随应用主题」会随应用的明暗切换自动换色。',
   'settings.apiServers': 'API 服务器',
   'settings.apiServers.empty': '还没有。添加一台服务器，即可把它的资产和命令导入为主机与代码片段。',
   'settings.apiServers.add': '添加服务器',
@@ -95,9 +103,12 @@ export default <Record<keyof typeof en, string>>{
 
   // ---- 命令面板 ----
   'palette.placeholder.pickHost': '选择主机…',
+  'palette.placeholder.pickDb': '选择数据库连接…',
   'palette.placeholder.navigate': '搜索主机、会话和命令…',
   'palette.empty.pickHostQuery': '没有匹配的主机。',
   'palette.empty.pickHost': '尚未配置主机。',
+  'palette.empty.pickDbQuery': '没有匹配的连接。',
+  'palette.empty.pickDb': '还没有数据库连接 — 在仪表盘添加。',
   'palette.empty.navigate': '无匹配结果。',
   'palette.aria.pickHost': '选择主机',
   'palette.aria.palette': '命令面板',
@@ -119,6 +130,7 @@ export default <Record<keyof typeof en, string>>{
   // ---- 退出确认 ----
   'sessionClose.title': '关闭会话？',
   'sessionClose.body': '关闭 {title}？其中运行的程序会停止，未完成的传输会被取消。',
+  'sessionClose.bodySql': '关闭 {title}？正在执行的查询会中断，数据库连接将断开。',
   'sessionClose.close': '关闭',
   'quit.title': '退出 Next-TD？',
   'quit.willBeClosed': '{summary} 将被关闭。',
@@ -494,6 +506,7 @@ export default <Record<keyof typeof en, string>>{
   // ---- 会话 ----
   'session.kindTerminal': '{host} · 终端',
   'session.kindSftp': '{host} · SFTP',
+  'session.kindSql': '{host} · SQL',
 
   // ---- 命令面板命令 ----
   'palette.toggleStreamer': '切换直播模式',
@@ -624,6 +637,7 @@ export default <Record<keyof typeof en, string>>{
 
   // ---- SQL 客户端 ----
   'sidebar.sql': 'SQL',
+  'sql.connectionMissing': '连接「{name}」已不存在 — 可能已在仪表盘被删除。',
   'sql.connections': '连接',
   'sql.newConnection': '新建连接',
   'sql.editConnection': '编辑连接',
@@ -669,4 +683,7 @@ export default <Record<keyof typeof en, string>>{
   'sql.loading': '加载中…',
   'sql.resizeExplorer': '调整连接栏宽度',
   'sql.resizeResults': '调整结果区高度',
+  'sql.sortBy': '按 {col} 排序',
+  'sql.copyCell': '双击复制',
+  'sql.copyFailed': '复制失败：{reason}',
 };

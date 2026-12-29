@@ -412,7 +412,9 @@ export async function importApiData(
 export async function sqlListConnections(): Promise<SqlConnectionDto[]> {
   const res = await commands.sqlListConnections();
   if (res.status === 'error') throw new Error(res.error.message);
-  return res.data;
+  // `?? []`: a null payload degrades to "no connections" instead of crashing
+  // every `$sqlConnections.length` in the screen.
+  return res.data ?? [];
 }
 
 /** Upsert a connection. A blank password on an edit keeps the stored one. */
@@ -452,7 +454,7 @@ export async function sqlDisconnect(handle: number): Promise<void> {
 export async function sqlListDatabases(handle: number): Promise<string[]> {
   const res = await commands.sqlListDatabases(handle);
   if (res.status === 'error') throw new Error(res.error.message);
-  return res.data;
+  return res.data ?? [];
 }
 
 /** Switch the session's default database/schema (`USE` / `SET search_path`). */
@@ -465,7 +467,7 @@ export async function sqlUseDatabase(handle: number, database: string): Promise<
 export async function sqlListTables(handle: number, database: string): Promise<SqlTableDto[]> {
   const res = await commands.sqlListTables(handle, database);
   if (res.status === 'error') throw new Error(res.error.message);
-  return res.data;
+  return res.data ?? [];
 }
 
 /** Columns of one table, for the metadata tree's third level. */
@@ -476,7 +478,7 @@ export async function sqlListColumns(
 ): Promise<SqlColumnDto[]> {
   const res = await commands.sqlListColumns(handle, database, table);
   if (res.status === 'error') throw new Error(res.error.message);
-  return res.data;
+  return res.data ?? [];
 }
 
 /** Run **one** statement; split multi-statement input first (statementSplit). */

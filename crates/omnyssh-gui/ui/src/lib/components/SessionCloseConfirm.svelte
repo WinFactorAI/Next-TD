@@ -37,7 +37,11 @@
     <div class="space-y-3 px-5 py-4">
       <h2 class="text-sm font-semibold">{$t('sessionClose.title')}</h2>
       <p class="text-sm text-muted">
-        {$t('sessionClose.body', { title: sessionTitle(session) })}
+        {#if session.kind === 'sql'}
+          {$t('sessionClose.bodySql', { title: sessionTitle(session) })}
+        {:else}
+          {$t('sessionClose.body', { title: sessionTitle(session) })}
+        {/if}
       </p>
       <div class="flex justify-end gap-2 pt-1">
         <button

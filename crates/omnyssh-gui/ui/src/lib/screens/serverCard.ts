@@ -390,7 +390,7 @@ export function groupByTag(cards: ServerCard[]): CardGroup[] {
 // Host-first quick actions (tech-gui.md §2): `sh` opens a terminal, `files` opens
 // SFTP — both through the shared spawn path. The kind is a valid icon name too;
 // the label is resolved from the id at render time (dashboard.action.*).
-export type QuickAction = { id: 'sh' | 'files'; kind: SessionKind };
+export type QuickAction = { id: 'sh' | 'files'; kind: 'terminal' | 'sftp' };
 
 export const QUICK_ACTIONS: readonly QuickAction[] = [
   { id: 'sh', kind: 'terminal' },

@@ -8,7 +8,7 @@
   // written, so only Delete stays manual-only.
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import type { HostDto, HostInputDto } from '$lib/bindings';
+  import type { HostDto, HostInputDto, SqlConnectionDto, SqlConnectionInputDto } from '$lib/bindings';
   import { Surface, Chip, StatusDot, Icon, Button, MetricBar, statusToken } from '$lib/theme';
   import {
     serverCards,
@@ -30,6 +30,7 @@
   import { snippets } from '$lib/stores/snippets';
   import { apiServers } from '$lib/stores/apiServers';
   import { serverTabs, LOCAL_TAB } from '$lib/stores/serverTabs';
+  import { sqlConnections } from '$lib/stores/sqlClient';
   import { lastError } from '$lib/stores/notifications';
   import {
     saveHost,
@@ -43,7 +44,10 @@
     saveSyncedKey,
     fetchApiCommands,
     importApiData,
-    listSnippets
+    listSnippets,
+    sqlSaveConnection,
+    sqlDeleteConnection,
+    sqlListConnections
   } from '$lib/ipc/commands';
   import { buildAssetRows, buildSyncInputs, materializeKeys, syncSnippets } from '$lib/apiImport';
   import type { ImportSummaryDto } from '$lib/bindings';
@@ -53,6 +57,7 @@
   import { clampToScroller, dropTarget, scrollParent, scrollStep, swallowClick } from './cardDrag';
   import HostDetailsModal from '$lib/components/HostDetailsModal.svelte';
   import HostEditor from './HostEditor.svelte';
+  import SqlConnectionModal from './SqlConnectionModal.svelte';
   import KeySetupConfirm from './KeySetupConfirm.svelte';
   import Modal from '$lib/components/Modal.svelte';
   import { t, translate, type MessageKey } from '$lib/i18n';
@@ -61,7 +66,10 @@
     | { kind: 'add' }
     | { kind: 'edit'; host: HostDto }
     | { kind: 'delete'; host: HostDto }
-    | { kind: 'keySetup'; host: HostDto; rerun: boolean };
+    | { kind: 'keySetup'; host: HostDto; rerun: boolean }
+    | { kind: 'add-db' }
+    | { kind: 'edit-db'; connection: SqlConnectionDto }
+    | { kind: 'delete-db'; connection: SqlConnectionDto };
 
   let dialog = $state<Dialog | null>(null);
   // Host details popover (card info button): null = closed.
@@ -465,6 +473,53 @@
     dialog = null;
   }
 
+  // --- DB connections (the dashboard's second card kind) -------------------------
+  // Same CRUD shape as hosts: the editor throws keep the form open, deletes are
+  // confirmed, the list refreshes from disk after every mutation.
+
+  async function refreshConnections(): Promise<void> {
+    try {
+      sqlConnections.set(await sqlListConnections());
+    } catch (e) {
+      lastError.set(message(e));
+    }
+  }
+
+  async function submitDb(input: SqlConnectionInputDto): Promise<void> {
+    if (
+      input.id === null &&
+      get(sqlConnections).some((c) => c.name === input.name.trim())
+    ) {
+      throw new Error(translate('dashboard.duplicate', { name: input.name }));
+    }
+    await sqlSaveConnection(input);
+    await refreshConnections();
+    dialog = null;
+  }
+
+  async function confirmDeleteDb(): Promise<void> {
+    if (dialog?.kind !== 'delete-db') return;
+    const id = dialog.connection.id;
+    dialog = null;
+    try {
+      await sqlDeleteConnection(id);
+      await refreshConnections();
+    } catch (e) {
+      lastError.set(message(e));
+    }
+  }
+
+  // Search applies to db cards the way it does to hosts: name/host/user tokens.
+  const dbCards = $derived(
+    query
+      ? $sqlConnections.filter((c) =>
+          `${c.name} ${c.host} ${c.username} ${c.kind === 'mySql' ? 'mysql' : 'postgres'}`
+            .toLowerCase()
+            .includes(query.toLowerCase())
+        )
+      : $sqlConnections
+  );
+
   // Host-first auto key-setup (tech-gui.md §4.2), once the confirm dialog is accepted.
   // Open the progress panel immediately, then kick the backend flow; its progress/outcome arrive as `key-setup-*` events.
   // A synchronous reject (unknown host) closes the panel and surfaces the error.
@@ -694,6 +749,10 @@
         <Icon name="plus" size={13} />
         {$t('dashboard.addHost')}
       </button>
+      <button type="button" class={pill} onclick={() => (dialog = { kind: 'add-db' })}>
+        <Icon name="database" size={13} />
+        {$t('dashboard.addDb')}
+      </button>
     </div>
   </div>
 
@@ -739,16 +798,22 @@
     </div>
   {/if}
 
-  {#if $serverCards.length === 0}
+  {#if $serverCards.length === 0 && dbCards.length === 0}
     <div class="flex flex-col items-center justify-center gap-2 py-20 text-center">
       <p class="font-medium">{$t('dashboard.empty.title')}</p>
       <p class="text-sm text-muted">{$t('dashboard.empty.hint')}</p>
-      <button type="button" class="{pill} mt-2" onclick={() => (dialog = { kind: 'add' })}>
-        <Icon name="plus" size={13} />
-        {$t('dashboard.addHost')}
-      </button>
+      <div class="mt-2 flex gap-2">
+        <button type="button" class={pill} onclick={() => (dialog = { kind: 'add' })}>
+          <Icon name="plus" size={13} />
+          {$t('dashboard.addHost')}
+        </button>
+        <button type="button" class={pill} onclick={() => (dialog = { kind: 'add-db' })}>
+          <Icon name="database" size={13} />
+          {$t('dashboard.addDb')}
+        </button>
+      </div>
     </div>
-  {:else if visibleCards.length === 0}
+  {:else if visibleCards.length === 0 && dbCards.length === 0}
     <div class="flex flex-col items-center justify-center gap-2 py-20 text-center">
       <p class="text-sm text-muted">{$t('dashboard.noMatch', { query })}</p>
     </div>
@@ -795,6 +860,72 @@
         {@render serverCard(card, visibleCards, i, null)}
       {/each}
     </div>
+  {/if}
+
+  <!-- Database connections: the dashboard's second card kind. A db card is
+       deliberately thinner than a host card — no metrics to show, the point is
+       identify + open. The whole surface opens a SQL session; edit/delete ride
+       the same connection editor the SQL screen uses. -->
+  {#if dbCards.length > 0}
+    <section class="mt-6" aria-label={$t('dashboard.dbSection')}>
+      <h2 class="mb-3 flex items-center gap-2">
+        <Icon name="database" size={14} />
+        <span class="text-sm font-semibold">{$t('dashboard.dbSection')}</span>
+        <span class="text-xs tabular-nums text-faint">{dbCards.length}</span>
+        <span class="flex-1 border-t border-default"></span>
+      </h2>
+      <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(19rem,1fr))]">
+        {#each dbCards as connection (connection.id)}
+          <Surface class="flex flex-col gap-3 p-4">
+            <button
+              type="button"
+              class="flex min-w-0 items-start gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              title={$t('dashboard.dbCard.open', { name: connection.name })}
+              onclick={() => spawnSession('sql', connection.name)}
+            >
+              <span class="mt-0.5 shrink-0 text-muted">
+                <Icon name="database" size={18} />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium">{connection.name}</span>
+                <span class="block truncate font-mono text-xs text-muted">
+                  {connection.username}@{displayHostname(connection.host, $streamerMode)}:{connection.port}
+                </span>
+              </span>
+              <Chip>{connection.kind === 'mySql' ? $t('sql.kindMySql') : $t('sql.kindPostgres')}</Chip>
+            </button>
+            {#if connection.defaultDb}
+              <p class="truncate font-mono text-xs text-faint" title={connection.defaultDb}>
+                {connection.defaultDb}
+              </p>
+            {/if}
+            <div class="flex items-center gap-1.5">
+              <button type="button" class={pill} onclick={() => spawnSession('sql', connection.name)}>
+                <Icon name="play" size={13} />
+                {$t('dashboard.dbCard.open', { name: connection.name })}
+              </button>
+              <span class="flex-1"></span>
+              <button
+                type="button"
+                class={iconBtn}
+                title={$t('sql.editConnection')}
+                onclick={() => (dialog = { kind: 'edit-db', connection })}
+              >
+                <Icon name="edit" size={14} />
+              </button>
+              <button
+                type="button"
+                class={iconBtn}
+                title={$t('sql.deleteConnection')}
+                onclick={() => (dialog = { kind: 'delete-db', connection })}
+              >
+                <Icon name="trash" size={14} />
+              </button>
+            </div>
+          </Surface>
+        {/each}
+      </div>
+    </section>
   {/if}
 
   <p id="dashboard-reorder-help" class="sr-only">
@@ -1101,6 +1232,27 @@
       <div class="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onclick={() => (dialog = null)}>{$t('common.cancel')}</Button>
         <Button variant="primary" onclick={() => confirmDelete(host.name)}>{$t('common.delete')}</Button>
+      </div>
+    </div>
+  </Modal>
+{:else if dialog?.kind === 'add-db' || dialog?.kind === 'edit-db'}
+  {@const connection = dialog.kind === 'edit-db' ? dialog.connection : null}
+  <SqlConnectionModal
+    {connection}
+    onSubmit={submitDb}
+    onCancel={() => (dialog = null)}
+  />
+{:else if dialog?.kind === 'delete-db'}
+  {@const connection = dialog.connection}
+  <Modal label={$t('sql.deleteConfirmTitle')} onClose={() => (dialog = null)}>
+    <div class="space-y-3 px-5 py-4">
+      <h2 class="text-sm font-semibold">{$t('sql.deleteConfirmTitle')}</h2>
+      <p class="text-sm text-muted">
+        {$t('sql.deleteConfirmBody', { name: connection.name })}
+      </p>
+      <div class="flex justify-end gap-2 pt-1">
+        <Button variant="ghost" onclick={() => (dialog = null)}>{$t('common.cancel')}</Button>
+        <Button variant="primary" onclick={() => void confirmDeleteDb()}>{$t('common.delete')}</Button>
       </div>
     </div>
   </Modal>

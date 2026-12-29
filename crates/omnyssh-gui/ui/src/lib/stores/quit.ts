@@ -95,7 +95,11 @@ export function countLiveWork(
 ): LiveWork {
   return {
     terminals: list.filter(
-      (s) => s.kind === 'terminal' && (s.status === 'connecting' || s.status === 'connected')
+      // A live SQL connection is a live connection: the quit prompt counts it
+      // beside terminals so closing the app still asks before cutting one.
+      (s) =>
+        (s.kind === 'terminal' || s.kind === 'sql') &&
+        (s.status === 'connecting' || s.status === 'connected')
     ).length,
     // A queued upload or download is as good as running: the core works through them in turn.
     transfers: [...sftpSessions.values()].filter(

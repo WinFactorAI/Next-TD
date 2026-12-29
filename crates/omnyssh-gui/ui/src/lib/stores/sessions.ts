@@ -2,11 +2,11 @@ import { writable } from 'svelte/store';
 import type { Status } from '$lib/theme';
 import { translate } from '$lib/i18n';
 
-// The open terminal/SFTP tabs (tech-gui.md §2, §3.5). Spawners append a row here;
-// Stage 3 makes the sessions real (live PTY / SFTP). Ids come from one monotonic
-// space so a closed tab's id is never reused and terminal/SFTP ids never collide in
+// The open terminal/SFTP/SQL tabs (tech-gui.md §2, §3.5). Spawners append a row here;
+// Stage 3 makes the sessions real (live PTY / SFTP / SQL connection). Ids come from one
+// monotonic space so a closed tab's id is never reused and the kinds never collide in
 // the frontend.
-export type SessionKind = 'terminal' | 'sftp';
+export type SessionKind = 'terminal' | 'sftp' | 'sql';
 // 'closed': the remote side ended a terminal that showed output; its tab stays readable.
 export type SessionStatus = 'connecting' | 'connected' | 'failed' | 'closed' | 'unknown';
 
@@ -39,9 +39,9 @@ export function sessionLabel(s: Session): string {
 /** The accessible/tooltip label: host + type, so hover and screen readers still convey
  *  the connection type the icon shows visually. */
 export function sessionTitle(s: Session): string {
-  return translate(s.kind === 'terminal' ? 'session.kindTerminal' : 'session.kindSftp', {
-    host: s.hostName
-  });
+  const key =
+    s.kind === 'terminal' ? 'session.kindTerminal' : s.kind === 'sql' ? 'session.kindSql' : 'session.kindSftp';
+  return translate(key, { host: s.hostName });
 }
 
 function createSessions() {

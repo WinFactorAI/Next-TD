@@ -1,20 +1,22 @@
 import { writable } from 'svelte/store';
-import type { ConnectionStatusDto, HostDto } from '$lib/bindings';
+import type { ConnectionStatusDto, HostDto, SqlConnectionDto } from '$lib/bindings';
 import type { Status } from '$lib/theme';
 import { firstOfEachName } from './hosts';
 import type { Session } from './sessions';
 import { translate, type MessageKey } from '$lib/i18n';
 
-// The ⌘K overlay and the host-picker are one component in two modes (tech-gui.md §2):
+// The ⌘K overlay and the two pickers are one component in three modes (tech-gui.md §2):
 // `navigate` lists open sessions + hosts (jump to a session, or open a host); `pickHost`
-// is scoped to "pick a host for this action" and hands the choice back to its caller.
-export type PaletteMode = 'navigate' | 'pickHost';
+// / `pickDb` are scoped to "pick one for this action" and hand the choice back to the
+// caller.
+export type PaletteMode = 'navigate' | 'pickHost' | 'pickDb';
 
-// A selectable row. Sessions and commands surface only in the navigator; the picker is
-// host-only.
+// A selectable row. Sessions and commands surface only in the navigator; the host
+// picker keeps hosts, the db picker keeps SQL connections.
 export type PaletteItem =
   | { kind: 'session'; session: Session }
   | { kind: 'host'; host: HostDto }
+  | { kind: 'connection'; connection: SqlConnectionDto }
   | CommandItem;
 
 type CommandItem = { kind: 'command'; id: 'toggle-streamer'; label: MessageKey };
@@ -23,6 +25,10 @@ const COMMANDS: CommandItem[] = [{ kind: 'command', id: 'toggle-streamer', label
 
 function hostHaystack(h: HostDto): string {
   return `${h.name} ${h.hostname} ${h.user} ${h.tags.join(' ')}`.toLowerCase();
+}
+
+function connectionHaystack(c: SqlConnectionDto): string {
+  return `${c.name} ${c.host} ${c.username} ${c.kind}`.toLowerCase();
 }
 
 function sessionHaystack(s: Session): string {
@@ -40,12 +46,13 @@ function matches(haystack: string, query: string): boolean {
 }
 
 /** The filtered, ordered rows for the current mode: sessions, hosts, then commands (the
- *  picker keeps only the hosts). Order mirrors the stores so the list is stable. */
+ *  pickers keep only their own rows). Order mirrors the stores so the list is stable. */
 export function paletteItems(
   mode: PaletteMode,
   hosts: HostDto[],
   sessions: Session[],
-  query: string
+  query: string,
+  connections: SqlConnectionDto[] = []
 ): PaletteItem[] {
   // One row per name, the first: a session opens a name on its first host, so a second
   // row would open that one too. Deduped before the query, so no search shows the twin.
@@ -53,6 +60,11 @@ export function paletteItems(
     .filter((h) => matches(hostHaystack(h), query))
     .map((host) => ({ kind: 'host', host }));
   if (mode === 'pickHost') return hostRows;
+  if (mode === 'pickDb') {
+    return connections
+      .filter((c) => matches(connectionHaystack(c), query))
+      .map((connection) => ({ kind: 'connection', connection }));
+  }
   const sessionRows: PaletteItem[] = sessions
     .filter((s) => matches(sessionHaystack(s), query))
     .map((session) => ({ kind: 'session', session }));
@@ -74,6 +86,8 @@ function itemKey(it: PaletteItem): string {
       return `s:${it.session.id}`;
     case 'host':
       return `h:${it.host.name}`;
+    case 'connection':
+      return `d:${it.connection.id}`;
     case 'command':
       return `c:${it.id}`;
   }
@@ -106,14 +120,15 @@ export interface PaletteState {
 
 function createPalette() {
   const { subscribe, set } = writable<PaletteState>({ open: false, mode: 'navigate' });
-  // A pending `pickHost()` resolver. Every open/close settles it exactly once so a
-  // caller never hangs when the user switches to the navigator or dismisses the picker.
-  let pending: ((host: HostDto | null) => void) | null = null;
+  // A pending `pickHost()`/`pickDbConnection()` resolver. Every open/close settles it
+  // exactly once so a caller never hangs when the user switches to the navigator or
+  // dismisses the picker.
+  let pending: ((value: HostDto | SqlConnectionDto | null) => void) | null = null;
 
-  function settle(host: HostDto | null): void {
+  function settle(value: HostDto | SqlConnectionDto | null): void {
     const resolve = pending;
     pending = null;
-    resolve?.(host);
+    resolve?.(value);
   }
 
   return {
@@ -127,11 +142,24 @@ function createPalette() {
     pickHost(): Promise<HostDto | null> {
       settle(null);
       set({ open: true, mode: 'pickHost' });
-      return new Promise((resolve) => (pending = resolve));
+      return new Promise((resolve) => (pending = resolve as typeof pending));
+    },
+    /** Action-scoped SQL-connection picker; resolves with the chosen connection, or
+     *  null if dismissed. The sidebar's SQL spawner uses this, the way the terminal
+     *  and SFTP spawners use `pickHost`. */
+    pickDbConnection(): Promise<SqlConnectionDto | null> {
+      settle(null);
+      set({ open: true, mode: 'pickDb' });
+      return new Promise((resolve) => (pending = resolve as typeof pending));
     },
     /** Picker mode: hand the chosen host back to the caller and close. */
     choose(host: HostDto): void {
       settle(host);
+      set({ open: false, mode: 'navigate' });
+    },
+    /** The db picker's twin of `choose`. */
+    chooseDb(connection: SqlConnectionDto): void {
+      settle(connection);
       set({ open: false, mode: 'navigate' });
     },
     close(): void {

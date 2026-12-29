@@ -1,90 +1,69 @@
 <script lang="ts">
-  // The SQL screen's left rail, next-dbm's TableTreePanel in miniature: saved
-  // connections on top, the live connection's lazy metadata tree below
-  // (database → tables/views → columns), each level fetched once and cached in
-  // the store. Clicking a connection connects it (one live connection at a
-  // time); the tree is browse-only — the toolbar's database select does `USE`.
-  import { Button, Icon } from '$lib/theme';
+  // The SQL session's left rail, next-dbm's TableTreePanel in miniature: the
+  // live connection's lazy metadata tree (database → tables/views → columns),
+  // each level fetched once and cached by the owning session view. The tree is
+  // browse-only; the toolbar's database select does `USE` — but clicking a
+  // database row selects it too, the gesture a user expects from a tree.
+  import { Icon } from '$lib/theme';
   import { t } from '$lib/i18n';
-  import type { SqlConnectionDto } from '$lib/bindings';
-  import {
-    sqlConnections,
-    sqlColumnsByTable,
-    sqlDatabases,
-    sqlLive,
-    sqlTablesByDb,
-    tableKey
-  } from '$lib/stores/sqlClient';
-  import { sqlListColumns, sqlListTables } from '$lib/ipc/commands';
+  import type { SqlColumnDto, SqlTableDto } from '$lib/bindings';
+  import { tableKey } from '$lib/stores/sqlClient';
 
   let {
-    onAdd,
-    onEdit,
-    onDelete,
-    onConnect
+    connected,
+    databases,
+    selectedDatabase,
+    tablesByDb,
+    columnsByTable,
+    loadingDb,
+    loadingTable,
+    onToggleDb,
+    onToggleTable,
+    onSelectDb
   }: {
-    onAdd: () => void;
-    onEdit: (connection: SqlConnectionDto) => void;
-    onDelete: (connection: SqlConnectionDto) => void;
-    onConnect: (id: number) => void;
+    connected: boolean;
+    databases: string[];
+    selectedDatabase: string | null;
+    tablesByDb: Record<string, SqlTableDto[]>;
+    columnsByTable: Record<string, SqlColumnDto[]>;
+    /** The tree's in-flight node, if any ('db' name or table key). */
+    loadingDb: string | null;
+    loadingTable: string | null;
+    onToggleDb: (db: string) => void;
+    onToggleTable: (db: string, table: string) => void;
+    onSelectDb: (db: string) => void;
   } = $props();
 
   // Which tree nodes are open lives here (ephemeral UI); fetched data is cached
-  // in the store, so re-opening is instant and survives remounts.
+  // in the session view, so re-opening is instant and survives remounts.
   let openDbs = $state<string[]>([]);
   let openTables = $state<string[]>([]);
   let filter = $state('');
-  let loadingDb = $state<string | null>(null);
-  let loadingTable = $state<string | null>(null);
 
   const expanded = (db: string) => openDbs.includes(db);
   const tableExpanded = (db: string, table: string) => openTables.includes(`${db}\u0000${table}`);
 
-  async function toggleDb(db: string): Promise<void> {
-    if (expanded(db)) {
-      openDbs = openDbs.filter((d) => d !== db);
-      return;
-    }
-    openDbs = [...openDbs, db];
-    // Lazy: first expand fetches; later ones read the store cache.
-    if (!getTables(db)) {
-      loadingDb = db;
-      try {
-        const tables = await sqlListTables($sqlLive!.handle, db);
-        sqlTablesByDb.update((cache) => ({ ...cache, [db]: tables }));
-      } catch {
-        openDbs = openDbs.filter((d) => d !== db);
-      } finally {
-        loadingDb = null;
-      }
-    }
+  function toggleDb(db: string): void {
+    onToggleDb(db);
+    // Select-on-expand: opening a database also makes it the session's default,
+    // the way double-clicking a folder in a file pane navigates into it.
+    if (!expanded(db)) onSelectDb(db);
+    openDbs = expanded(db) ? openDbs.filter((d) => d !== db) : [...openDbs, db];
   }
 
-  async function toggleTable(db: string, table: string): Promise<void> {
+  function toggleTable(db: string, table: string): void {
     const key = `${db}\u0000${table}`;
-    if (tableExpanded(db, table)) {
-      openTables = openTables.filter((k) => k !== key);
-      return;
-    }
-    openTables = [...openTables, key];
-    if (!getColumns(db, table)) {
-      loadingTable = key;
-      try {
-        const columns = await sqlListColumns($sqlLive!.handle, db, table);
-        sqlColumnsByTable.update((cache) => ({ ...cache, [tableKey(db, table)]: columns }));
-      } catch {
-        openTables = openTables.filter((k) => k !== key);
-      } finally {
-        loadingTable = null;
-      }
-    }
+    openTables = tableExpanded(db, table)
+      ? openTables.filter((k) => k !== key)
+      : [...openTables, key];
+    onToggleTable(db, table);
   }
 
   function getTables(db: string) {
-    return $sqlTablesByDb[db] ?? null;
+    return tablesByDb[db] ?? null;
   }
   function getColumns(db: string, table: string) {
-    return $sqlColumnsByTable[tableKey(db, table)] ?? null;
+    return columnsByTable[tableKey(db, table)] ?? null;
   }
 
   // The filter applies across both tree levels: a fragment matching a table
@@ -92,8 +71,8 @@
   const needle = $derived(filter.trim().toLowerCase());
   const shownDbs = $derived(
     !needle
-      ? $sqlDatabases
-      : $sqlDatabases.filter(
+      ? databases
+      : databases.filter(
           (db) =>
             db.toLowerCase().includes(needle) ||
             (getTables(db) ?? []).some((t) => t.name.toLowerCase().includes(needle))
@@ -109,65 +88,8 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col border-r border-default bg-surface">
-  <!-- Connections -->
-  <div class="shrink-0 border-b border-default p-2">
-    <div class="mb-1 flex items-center justify-between px-1">
-      <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-faint">
-        {$t('sql.connections')}
-      </span>
-      <Button variant="icon" title={$t('sql.newConnection')} onclick={onAdd}>
-        <Icon name="plus" size={16} />
-      </Button>
-    </div>
-    {#if $sqlConnections.length === 0}
-      <p class="px-2 py-1.5 text-xs text-faint">{$t('sql.notConnected')}</p>
-    {/if}
-    <ul class="max-h-40 space-y-0.5 overflow-y-auto">
-      {#each $sqlConnections as c (c.id)}
-        {@const active = $sqlLive?.connectionId === c.id}
-        <li>
-          <div class="{rowHover} {active ? 'bg-accent text-accent-fg' : 'text-fg hover:bg-surface-inset'}">
-            <button
-              type="button"
-              class="flex min-w-0 flex-1 items-center gap-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              title={active ? $t('sql.connectedAs', { name: c.name, version: $sqlLive!.version }) : c.name}
-              onclick={() => !active && onConnect(c.id)}
-            >
-              <Icon name="database" size={15} />
-              <span class="truncate">{c.name}</span>
-              <span class="text-[10px] uppercase opacity-70">
-                {c.kind === 'mySql' ? $t('sql.kindMySql') : $t('sql.kindPostgres')}
-              </span>
-            </button>
-            {#if !active}
-              <span class="hidden shrink-0 items-center group-hover:flex">
-                <button
-                  type="button"
-                  class="rounded p-1 text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  title={$t('sql.editConnection')}
-                  onclick={() => onEdit(c)}
-                >
-                  <Icon name="edit" size={13} />
-                </button>
-                <button
-                  type="button"
-                  class="rounded p-1 text-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                  title={$t('sql.deleteConnection')}
-                  onclick={() => onDelete(c)}
-                >
-                  <Icon name="trash" size={13} />
-                </button>
-              </span>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ul>
-  </div>
-
-  <!-- Metadata tree -->
   <div class="flex min-h-0 flex-1 flex-col p-2">
-    {#if $sqlLive}
+    {#if connected}
       <div class="relative mb-2">
         <input
           class="w-full rounded-lg border border-default bg-surface-inset py-1.5 pl-7 pr-2 text-xs text-fg focus:outline-none focus:ring-2 focus:ring-focus"
@@ -183,8 +105,10 @@
           <li>
             <button
               type="button"
-              class="{rowHover} text-fg hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              onclick={() => void toggleDb(db)}
+              class="{rowHover} {selectedDatabase === db
+                ? 'bg-accent text-accent-fg'
+                : 'text-fg hover:bg-surface-inset'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+              onclick={() => toggleDb(db)}
             >
               <span class="shrink-0 transition-transform {expanded(db) ? '' : '-rotate-90'}">
                 <Icon name="chevron" size={13} />
@@ -202,7 +126,7 @@
                       <button
                         type="button"
                         class="{rowHover} text-muted hover:bg-surface-inset hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        onclick={() => void toggleTable(db, table.name)}
+                        onclick={() => toggleTable(db, table.name)}
                       >
                         <span
                           class="shrink-0 transition-transform {tableExpanded(db, table.name) ? '' : '-rotate-90'}"
@@ -244,7 +168,7 @@
         {/each}
       </ul>
     {:else}
-      <p class="px-2 py-1.5 text-xs text-faint">{$t('sql.notConnected')}</p>
+      <p class="px-2 py-1.5 text-xs text-faint">{$t('sql.loading')}</p>
     {/if}
   </div>
 </div>

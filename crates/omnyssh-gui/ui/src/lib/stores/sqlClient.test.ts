@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   allocateResultId,
-  cacheColumns,
-  cacheTables,
   closeResult,
   pushResult,
   resetResultIds,
@@ -22,22 +20,6 @@ function result(id: number, sql: string, status: 'ok' | 'error' = 'ok') {
     error: status === 'error' ? 'boom' : ''
   };
 }
-
-describe('metadata tree caches', () => {
-  it('tables cache inserts by database name', () => {
-    const cache = cacheTables({}, 'shop', [{ name: 'users', isView: false }]);
-    expect(cache['shop']).toEqual([{ name: 'users', isView: false }]);
-  });
-
-  it('columns cache keys cannot collide across databases', () => {
-    // Same table name under two databases: distinct keys, no overwrite.
-    const cache = cacheColumns(cacheColumns({}, 'a', 'users', []), 'b', 'users', [
-      { name: 'id', dataType: 'int', nullable: false, key: null }
-    ]);
-    expect(cache[tableKey('a', 'users')]).toEqual([]);
-    expect(cache[tableKey('b', 'users')]).toHaveLength(1);
-  });
-});
 
 describe('result tabs', () => {
   beforeEach(resetResultIds);

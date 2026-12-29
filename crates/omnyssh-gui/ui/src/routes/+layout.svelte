@@ -18,6 +18,7 @@ import { monitorWidth } from '$lib/stores/monitorWidth';
   import { filePanel } from '$lib/stores/filePanel';
   import { sqlHistory } from '$lib/stores/sqlHistory';
   import { sqlExplorerWidth, sqlResultsHeight } from '$lib/stores/sqlLayout';
+  import { sqlEditorPrefs } from '$lib/stores/sqlEditorPrefs';
   import { trayBehavior, driveTray } from '$lib/stores/tray';
   import { dashboardView } from '$lib/stores/dashboardView';
   import { lastError } from '$lib/stores/notifications';
@@ -51,6 +52,7 @@ import { monitorWidth } from '$lib/stores/monitorWidth';
     void sqlHistory.hydrate();
     void sqlExplorerWidth.hydrate();
     void sqlResultsHeight.hydrate();
+    void sqlEditorPrefs.hydrate();
     // Force a metric refresh on the user's interval; re-arms when the interval changes.
     const stopRefresh = driveMetricsRefresh(() => {
       void refreshMetrics().catch(() => {});

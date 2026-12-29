@@ -50,6 +50,14 @@ export default {
   'settings.terminal.colorScheme': 'Terminal colors',
 
   'settings.terminal.hint': 'Applies live to every open terminal and survives restarts. Zoom any terminal with ⌘+/⌘− (Ctrl on Windows/Linux), reset with ⌘0.',
+  'dashboard.addDb': 'Add database',
+  'dashboard.dbSection': 'Databases',
+  'dashboard.dbCard.open': 'Open SQL window',
+  'settings.sqlEditor': 'SQL editor',
+  'settings.sqlEditor.font': 'Font',
+  'settings.sqlEditor.fontSize': 'Font size',
+  'settings.sqlEditor.colorScheme': 'Editor colors',
+  'settings.sqlEditor.hint': 'Applies live to the SQL screen\u2019s editor and survives restarts. \u201cFollow theme\u201d recolours with the app\u2019s light/dark switch.',
   'settings.apiServers': 'API servers',
   'settings.apiServers.empty': 'None yet. Add a server to import its assets and commands as hosts and snippets.',
   'settings.apiServers.add': 'Add server',
@@ -98,9 +106,12 @@ export default {
 
   // ---- Command palette ----
   'palette.placeholder.pickHost': 'Pick a host…',
+  'palette.placeholder.pickDb': 'Pick a database connection…',
   'palette.placeholder.navigate': 'Search hosts, sessions and commands…',
   'palette.empty.pickHostQuery': 'No matching hosts.',
   'palette.empty.pickHost': 'No hosts configured.',
+  'palette.empty.pickDbQuery': 'No matching connections.',
+  'palette.empty.pickDb': 'No database connections yet — add one on the dashboard.',
   'palette.empty.navigate': 'No matches.',
   'palette.aria.pickHost': 'Pick a host',
   'palette.aria.palette': 'Command palette',
@@ -123,6 +134,8 @@ export default {
   'sessionClose.title': 'Close session?',
   'sessionClose.body':
     'Close {title}? Programs running in it stop, and a transfer still in flight is cancelled.',
+  'sessionClose.bodySql':
+    'Close {title}? Any query still running is interrupted and the database connection drops.',
   'sessionClose.close': 'Close',
   'quit.title': 'Quit Next-TD?',
   'quit.willBeClosed': '{summary} will be closed.',
@@ -508,6 +521,7 @@ export default {
   // ---- Sessions ----
   'session.kindTerminal': '{host} · terminal',
   'session.kindSftp': '{host} · SFTP',
+  'session.kindSql': '{host} · SQL',
 
   // ---- Palette commands ----
   'palette.toggleStreamer': 'Toggle streamer mode',
@@ -638,6 +652,7 @@ export default {
 
   // ---- SQL client ----
   'sidebar.sql': 'SQL',
+  'sql.connectionMissing': 'Connection "{name}" is no longer saved — it may have been deleted on the dashboard.',
   'sql.connections': 'Connections',
   'sql.newConnection': 'New connection',
   'sql.editConnection': 'Edit connection',
@@ -683,4 +698,7 @@ export default {
   'sql.loading': 'Loading…',
   'sql.resizeExplorer': 'Resize connections panel',
   'sql.resizeResults': 'Resize results panel',
+  'sql.sortBy': 'Sort by {col}',
+  'sql.copyCell': 'double-click to copy',
+  'sql.copyFailed': 'Copy failed: {reason}',
 } as const;

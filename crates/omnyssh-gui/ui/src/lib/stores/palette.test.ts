@@ -172,4 +172,42 @@ describe('palette store — modes & picker resolution', () => {
     await expect(pending).resolves.toBeNull();
     expect(get(palette)).toEqual({ open: true, mode: 'navigate' });
   });
+
+  // The db picker is the SQL spawner's twin of pickHost: choose resolves the
+  // connection, close/open settle null so no caller hangs.
+  it('pickDbConnection() resolves with the chosen connection and closes', async () => {
+    const pending = palette.pickDbConnection();
+    expect(get(palette)).toEqual({ open: true, mode: 'pickDb' });
+    const chosen = {
+      id: 1,
+      name: 'local',
+      kind: 'mySql' as const,
+      host: '127.0.0.1',
+      port: 3306,
+      username: 'root',
+      defaultDb: null
+    };
+    palette.chooseDb(chosen);
+    await expect(pending).resolves.toEqual(chosen);
+    expect(get(palette)).toEqual({ open: false, mode: 'navigate' });
+  });
+
+  it('closing a pending db picker resolves null', async () => {
+    const pending = palette.pickDbConnection();
+    palette.close();
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('the db picker lists only connections, filtered by the query', () => {
+    const connections = [
+      { id: 1, name: 'local mysql', kind: 'mySql' as const, host: '127.0.0.1', port: 3306, username: 'root', defaultDb: null },
+      { id: 2, name: 'prod pg', kind: 'postgres' as const, host: 'db.example.com', port: 5432, username: 'app', defaultDb: 'app' }
+    ];
+    const items = paletteItems('pickDb', [], [], '', connections);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: 'connection' });
+    const filtered = paletteItems('pickDb', [], [], 'prod pg', connections);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]).toMatchObject({ kind: 'connection', connection: { id: 2 } });
+  });
 });

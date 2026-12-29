@@ -15,7 +15,10 @@
     readOnly = false,
     language,
     onDoc,
-    onSave
+    onSave,
+    font,
+    fontSize,
+    contrast = 'follow'
   }: {
     /** The file's whole content; a change from above replaces the document. */
     doc: string;
@@ -26,6 +29,13 @@
     onDoc?: (text: string) => void;
     /** Mod-s / Cmd-s. */
     onSave?: () => void;
+    /** Restyling hooks for the SQL editor's Settings card. A CSS font-family
+     *  value and a px size ride the editor theme's `--editor-font` /
+     *  `--editor-font-size` variables (live, no view rebuild); `contrast`
+     *  pins the editor to one theme's tokens instead of following the app. */
+    font?: string;
+    fontSize?: number;
+    contrast?: 'follow' | 'dark' | 'light';
   } = $props();
 
   let host = $state<HTMLElement>();
@@ -169,8 +179,17 @@
   });
 </script>
 
-<!-- The scroll lives inside CodeMirror; the host just fills the viewer body. -->
-<div bind:this={host} class="h-full overflow-hidden"></div>
+<!-- The scroll lives inside CodeMirror; the host just fills the viewer body.
+     The style/data-theme attributes retheme in place: the editor theme reads
+     its tokens from CSS variables, and [data-theme] on any element now swaps
+     the token set (app.css), so a pinned contrast or font never rebuilds the
+     view — history, cursor and scroll all survive a Settings change. -->
+<div
+  bind:this={host}
+  class="h-full overflow-hidden"
+  data-theme={contrast !== 'follow' ? contrast : undefined}
+  style="{font ? `--editor-font: ${font};` : ''}{fontSize ? `--editor-font-size: ${fontSize}px;` : ''}"
+></div>
 
 <style>
   /* CodeMirror sizes itself to the host; the viewer gives it a fixed body. */

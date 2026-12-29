@@ -19,12 +19,16 @@ export function editorIsDark(): boolean {
 const viewTheme = EditorView.theme({
   '&': {
     height: '100%',
-    fontSize: '12px',
+    // Both ride CSS variables so a host container can restyle (the SQL
+    // editor's Settings card) without rebuilding the EditorView: the
+    // defaults keep the file viewer exactly as it was.
+    fontSize: 'var(--editor-font-size, 12px)',
     color: 'var(--text)',
     backgroundColor: 'var(--surface)'
   },
   '.cm-scroller': {
-    fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+    fontFamily:
+      'var(--editor-font, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))',
     lineHeight: '1.55'
   },
   '.cm-content': { caretColor: 'var(--accent)' },
@@ -34,6 +38,11 @@ const viewTheme = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'var(--surface)', color: 'var(--text-faint)', border: 'none' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text-muted)' },
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--text) 10%, transparent)' },
+  // Explicit so a container pinned to the other contrast class (its own
+  // data-theme) still shows a readable selection.
+  '.cm-selectionBackground, ::selection': {
+    backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)'
+  },
   '.cm-panels': { backgroundColor: 'var(--surface-raised)', color: 'var(--text)' },
   '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--status-warn) 30%, transparent)' },
   '.cm-searchMatch-selected': {
