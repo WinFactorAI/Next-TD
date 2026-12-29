@@ -662,7 +662,10 @@
         fontFamily: xtermFontFamily(initialPrefs),
         fontSize: initialPrefs.fontSize,
         cursorBlink: true,
-        scrollback: 5000
+        scrollback: 5000,
+        // The search addon's match highlights go through registerDecoration, a
+        // proposed API — without this flag its findNext throws and ⌘F dies silently.
+        allowProposedApi: true
       });
       fitAddon = new FitAddon();
       term.loadAddon(fitAddon);
