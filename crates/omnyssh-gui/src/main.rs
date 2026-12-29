@@ -8,6 +8,7 @@
 
 mod bridge;
 mod commands;
+mod db;
 mod dto;
 mod error;
 mod events;
@@ -30,6 +31,11 @@ use commands::sftp::{
     sftp_rename, sftp_search, sftp_upload, sftp_write,
 };
 use commands::snippets::{delete_snippet, execute_snippet, list_snippets, save_snippet};
+use commands::sql::{
+    sql_connect, sql_delete_connection, sql_disconnect, sql_execute, sql_list_columns,
+    sql_list_connections, sql_list_databases, sql_list_tables, sql_save_connection,
+    sql_test_connection, sql_use_database,
+};
 use commands::terminal::{
     terminal_close, terminal_open, terminal_paste, terminal_resize, terminal_write,
 };
@@ -151,7 +157,18 @@ fn specta_builder() -> Builder<tauri::Wry> {
             save_synced_key,
             autostart_is_enabled,
             autostart_enable,
-            autostart_disable
+            autostart_disable,
+            sql_list_connections,
+            sql_save_connection,
+            sql_delete_connection,
+            sql_test_connection,
+            sql_connect,
+            sql_disconnect,
+            sql_list_databases,
+            sql_use_database,
+            sql_list_tables,
+            sql_list_columns,
+            sql_execute
         ])
         .events(collect_events![
             events::HostsLoaded,

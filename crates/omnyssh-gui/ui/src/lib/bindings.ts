@@ -619,6 +619,138 @@ async autostartDisable() : Promise<Result<null, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Lists saved connections from `dbconns.toml`. Passwords stay backend-side.
+ */
+async sqlListConnections() : Promise<Result<SqlConnectionDto[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_list_connections") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Upserts a connection and persists the list. A blank/absent password on an
+ * edit keeps the stored one — the editor's contract is "leave it blank to
+ * keep", same as the host editor. New records get `max(id) + 1`, so ids stay
+ * stable across deletes (no reuse, like the session registry).
+ */
+async sqlSaveConnection(input: SqlConnectionInputDto) : Promise<Result<SqlConnectionDto, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_save_connection", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes a saved connection. Live handles opened from it are untouched —
+ * they are keyed by handle id, and an open query window should not die under
+ * the user because the saved entry went away.
+ */
+async sqlDeleteConnection(id: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_delete_connection", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Connects with the form's values (test-before-save) and returns the server
+ * version; the connection is closed again. The "Test" button's handler.
+ */
+async sqlTestConnection(input: SqlConnectionInputDto) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_test_connection", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens a saved connection by id and parks it in the manager. The returned
+ * handle ids every later command; the version string is shown beside it.
+ */
+async sqlConnect(id: number) : Promise<Result<SqlConnectDto, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_connect", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Closes a live connection: the handle leaves the manager and the last `Arc`
+ * drops it (a statement still running finishes first). A missing handle is a
+ * no-op success — the desired end state (closed) already holds.
+ */
+async sqlDisconnect(handle: number) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_disconnect", { handle }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Databases (MySQL) or schemas (PostgreSQL) of a live connection.
+ */
+async sqlListDatabases(handle: number) : Promise<Result<string[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_list_databases", { handle }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Switches the session's default database/schema (`USE` / `SET search_path`).
+ */
+async sqlUseDatabase(handle: number, database: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_use_database", { handle, database }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Tables and views of one database/schema, for the metadata tree.
+ */
+async sqlListTables(handle: number, database: string) : Promise<Result<SqlTableDto[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_list_tables", { handle, database }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Columns of one table, for the metadata tree's third level.
+ */
+async sqlListColumns(handle: number, database: string, table: string) : Promise<Result<SqlColumnDto[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_list_columns", { handle, database, table }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Runs **one** statement (the frontend splits multi-statement input and calls
+ * this per piece). The driver's outcome maps straight onto `SqlResultDto`;
+ * the wall-clock duration covers the statement, timeout included.
+ */
+async sqlExecute(handle: number, sql: string) : Promise<Result<SqlResultDto, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_execute", { handle, sql }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -938,6 +1070,42 @@ export type SnippetResult = { hostName: string; snippetName: string; ok: boolean
  * names are lowercase (`global`, `host`).
  */
 export type SnippetScopeDto = "global" | "host"
+/**
+ * One column of a table, as the metadata tree shows it.
+ */
+export type SqlColumnDto = { name: string; dataType: string; nullable: boolean; key?: string | null }
+/**
+ * A live connection as `sql_connect` hands it back: the handle id every
+ * later command takes, plus the server version shown beside it.
+ */
+export type SqlConnectDto = { handle: number; version: string }
+/**
+ * A saved SQL client connection (`dbconns.toml`), outbound form. Like
+ * `HostDto` it never carries the password: the backend keeps it, and the
+ * editor's blank password field means "keep the stored one".
+ */
+export type SqlConnectionDto = { id: number; name: string; kind: SqlKindDto; host: string; port: number; username: string; defaultDb?: string | null }
+/**
+ * Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
+ * arrives here but never travels back out; `None` on an edit keeps the
+ * stored one. `id` absent means "assign a new id".
+ */
+export type SqlConnectionInputDto = { id?: number | null; name: string; kind: SqlKindDto; host: string; port: number; username: string; password?: string | null; defaultDb?: string | null }
+/**
+ * Which wire protocol a saved SQL connection speaks. Tagged in camelCase like
+ * `HostSourceDto`, so the TS side narrows on the same shape it persists.
+ */
+export type SqlKindDto = "mySql" | "postgres"
+/**
+ * What one executed statement produced. Empty `columns` means "no result
+ * set" (DDL/DML) and `rowsAffected` carries the count instead; `truncated`
+ * marks that the row cap stopped collection early.
+ */
+export type SqlResultDto = { columns: string[]; rows: ((string | null)[])[]; rowsAffected?: number | null; durationMs: number; truncated: boolean }
+/**
+ * One table/view under a database (MySQL) or schema (PostgreSQL).
+ */
+export type SqlTableDto = { name: string; isView: boolean }
 /**
  * Raw PTY output bytes for a terminal session's per-session `Channel` (tech-gui.md
  * §3.3/§3.6). Deliberately **not** `Serialize`: that dodges the blanket

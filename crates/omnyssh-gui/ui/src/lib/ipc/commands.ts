@@ -12,6 +12,12 @@ import type {
   HostInputDto,
   ImportSummaryDto,
   SnippetDto,
+  SqlColumnDto,
+  SqlConnectDto,
+  SqlConnectionDto,
+  SqlConnectionInputDto,
+  SqlResultDto,
+  SqlTableDto,
   TerminalBytes,
   TraySupportDto,
   UpdateConfigDto,
@@ -396,6 +402,86 @@ export async function importApiData(
   snippets: SnippetDto[]
 ): Promise<ImportSummaryDto> {
   const res = await commands.importApiData(hosts, snippets);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+// --- SQL client ----------------------------------------------------------------------------
+
+/** Saved SQL connections from `dbconns.toml`; the password never crosses back. */
+export async function sqlListConnections(): Promise<SqlConnectionDto[]> {
+  const res = await commands.sqlListConnections();
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Upsert a connection. A blank password on an edit keeps the stored one. */
+export async function sqlSaveConnection(input: SqlConnectionInputDto): Promise<SqlConnectionDto> {
+  const res = await commands.sqlSaveConnection(input);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Delete a saved connection; live query windows opened from it stay open. */
+export async function sqlDeleteConnection(id: number): Promise<void> {
+  const res = await commands.sqlDeleteConnection(id);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Connect with the form's values and report the server version, then close. */
+export async function sqlTestConnection(input: SqlConnectionInputDto): Promise<string> {
+  const res = await commands.sqlTestConnection(input);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Open a saved connection; the returned handle ids every later SQL command. */
+export async function sqlConnect(id: number): Promise<SqlConnectDto> {
+  const res = await commands.sqlConnect(id);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Close a live connection. Idempotent for an already-closed handle. */
+export async function sqlDisconnect(handle: number): Promise<void> {
+  const res = await commands.sqlDisconnect(handle);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Databases (MySQL) or schemas (PostgreSQL) of a live connection. */
+export async function sqlListDatabases(handle: number): Promise<string[]> {
+  const res = await commands.sqlListDatabases(handle);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Switch the session's default database/schema (`USE` / `SET search_path`). */
+export async function sqlUseDatabase(handle: number, database: string): Promise<void> {
+  const res = await commands.sqlUseDatabase(handle, database);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Tables and views of one database/schema, for the metadata tree. */
+export async function sqlListTables(handle: number, database: string): Promise<SqlTableDto[]> {
+  const res = await commands.sqlListTables(handle, database);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Columns of one table, for the metadata tree's third level. */
+export async function sqlListColumns(
+  handle: number,
+  database: string,
+  table: string
+): Promise<SqlColumnDto[]> {
+  const res = await commands.sqlListColumns(handle, database, table);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Run **one** statement; split multi-statement input first (statementSplit). */
+export async function sqlExecute(handle: number, sql: string): Promise<SqlResultDto> {
+  const res = await commands.sqlExecute(handle, sql);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
 }

@@ -28,13 +28,14 @@
     if (host) spawnSession(kind, host.name);
   }
 
-  type Selector = { kind: 'dashboard' | 'snippets'; label: string; icon: IconName };
+  type Selector = { kind: 'dashboard' | 'snippets' | 'sql'; label: string; icon: IconName };
   type Spawner = { kind: SessionKind; label: string; icon: IconName };
 
   // Derived, so the labels re-resolve the moment the locale flips.
   const selectors: Selector[] = $derived([
     { kind: 'dashboard', label: $t('sidebar.dashboard'), icon: 'dashboard' },
-    { kind: 'snippets', label: $t('sidebar.snippets'), icon: 'snippets' }
+    { kind: 'snippets', label: $t('sidebar.snippets'), icon: 'snippets' },
+    { kind: 'sql', label: $t('sidebar.sql'), icon: 'database' }
   ]);
   const spawners: Spawner[] = $derived([
     { kind: 'sftp', label: $t('sidebar.sftp'), icon: 'sftp' },
@@ -80,8 +81,11 @@
               : ''}"
             title={sel.label}
             aria-current={$activeEntity.kind === sel.kind ? 'page' : undefined}
-            onclick={() =>
-              sel.kind === 'dashboard' ? activeEntity.selectDashboard() : activeEntity.selectSnippets()}
+            onclick={() => {
+              if (sel.kind === 'dashboard') activeEntity.selectDashboard();
+              else if (sel.kind === 'sql') activeEntity.selectSql();
+              else activeEntity.selectSnippets();
+            }}
           >
             <Icon name={sel.icon} />
             {#if !$sidebarCollapsed}<span class="truncate">{sel.label}</span>{/if}

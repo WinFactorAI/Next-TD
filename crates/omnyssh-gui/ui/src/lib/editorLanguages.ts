@@ -56,8 +56,9 @@ const LOADERS: Record<string, Loader> = {
   nginx: stream(async () => (await import('@codemirror/legacy-modes/mode/nginx')).nginx)
 };
 
-/** The loader for `name`'s extension, or undefined for plain text. */
+/** The loader for `name` — a filename (`query.sql`) or a bare extension
+ *  (`sql`) — or undefined for plain text. */
 export function languageFor(name: string): Loader | undefined {
-  const ext = name.includes('.') ? name.split('.').pop()! : '';
+  const ext = name.includes('.') ? name.split('.').pop()! : name;
   return LOADERS[ext.toLowerCase()];
 }

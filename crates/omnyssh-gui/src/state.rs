@@ -98,6 +98,10 @@ pub struct GuiState {
     /// Every host's port-forwarding tunnel. Unlike the pollers it is never rebuilt on
     /// reload — that would drop live tunnels on each save — only reconciled.
     tunnels: Mutex<TunnelManager>,
+    /// Live SQL client connections, keyed by the handle ids `sql_connect`
+    /// hands out. Deleted *saved* connections never touch this — only an
+    /// explicit disconnect (or app exit) closes a live handle.
+    db: Mutex<crate::db::DbManager>,
     /// One-shot latch so tunnels autostart once, on the first successful host load.
     tunnels_autostarted: AtomicBool,
     /// The last status of every tunnel that has not stopped, replayed to a
@@ -121,6 +125,7 @@ impl GuiState {
             key_setup: Mutex::new(None),
             sessions: Mutex::new(SessionRegistry::default()),
             tunnels: Mutex::new(TunnelManager::new(engine_tx.clone())),
+            db: Mutex::new(crate::db::DbManager::default()),
             tunnels_autostarted: AtomicBool::new(false),
             tunnel_statuses: Mutex::new(HashMap::new()),
             engine_tx,
@@ -516,6 +521,31 @@ impl GuiState {
             .lock()
             .expect("transfer_owner lock poisoned")
             .retain(|_, owner| *owner != session_id);
+    }
+
+    /// Parks a live SQL connection in the manager, returning the handle id that
+    /// ids every later SQL command. Ids are monotonic per app run — never
+    /// reused within it, so a stale frontend call cannot hit a fresh handle.
+    pub fn add_sql_handle(&self, handle: crate::db::DbHandle) -> u32 {
+        self.db
+            .lock()
+            .expect("db lock poisoned")
+            .insert(handle)
+    }
+
+    /// The live SQL handle for `handle`, if that connection is still open. The
+    /// returned `Arc`'s inner tokio mutex is what serialises statements.
+    pub fn sql_handle(&self, handle: u32) -> Option<std::sync::Arc<tokio::sync::Mutex<crate::db::DbHandle>>> {
+        self.db.lock().expect("db lock poisoned").get(handle)
+    }
+
+    /// Takes a live SQL handle out of the manager (user disconnect). Dropping
+    /// the returned `Arc` closes the connection once no statement still holds it.
+    pub fn remove_sql_handle(
+        &self,
+        handle: u32,
+    ) -> Option<std::sync::Arc<tokio::sync::Mutex<crate::db::DbHandle>>> {
+        self.db.lock().expect("db lock poisoned").remove(handle)
     }
 }
 

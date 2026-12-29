@@ -801,6 +801,139 @@ impl From<omnyssh_core::assets_api::ApiCommand> for ApiCommandDto {
     }
 }
 
+// ---------------------------------------------------------------------------
+// SQL client
+// ---------------------------------------------------------------------------
+
+/// Which wire protocol a saved SQL connection speaks. Tagged in camelCase like
+/// `HostSourceDto`, so the TS side narrows on the same shape it persists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SqlKindDto {
+    MySql,
+    Postgres,
+}
+
+/// A saved SQL client connection (`dbconns.toml`), outbound form. Like
+/// `HostDto` it never carries the password: the backend keeps it, and the
+/// editor's blank password field means "keep the stored one".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlConnectionDto {
+    pub id: u32,
+    pub name: String,
+    pub kind: SqlKindDto,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_db: Option<String>,
+}
+
+/// Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
+/// arrives here but never travels back out; `None` on an edit keeps the
+/// stored one. `id` absent means "assign a new id".
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlConnectionInputDto {
+    #[serde(default)]
+    pub id: Option<u32>,
+    pub name: String,
+    pub kind: SqlKindDto,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub default_db: Option<String>,
+}
+
+/// A live connection as `sql_connect` hands it back: the handle id every
+/// later command takes, plus the server version shown beside it.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlConnectDto {
+    pub handle: u32,
+    pub version: String,
+}
+
+/// One table/view under a database (MySQL) or schema (PostgreSQL).
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlTableDto {
+    pub name: String,
+    pub is_view: bool,
+}
+
+/// One column of a table, as the metadata tree shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlColumnDto {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+/// What one executed statement produced. Empty `columns` means "no result
+/// set" (DDL/DML) and `rowsAffected` carries the count instead; `truncated`
+/// marks that the row cap stopped collection early.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlResultDto {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows_affected: Option<u64>,
+    pub duration_ms: u64,
+    pub truncated: bool,
+}
+
+impl From<crate::db::SqlKind> for SqlKindDto {
+    fn from(kind: crate::db::SqlKind) -> Self {
+        match kind {
+            crate::db::SqlKind::MySql => Self::MySql,
+            crate::db::SqlKind::Postgres => Self::Postgres,
+        }
+    }
+}
+
+impl From<crate::db::SqlConnection> for SqlConnectionDto {
+    fn from(conn: crate::db::SqlConnection) -> Self {
+        Self {
+            id: conn.id,
+            name: conn.name,
+            kind: conn.kind.into(),
+            host: conn.host,
+            port: conn.port,
+            username: conn.username,
+            default_db: conn.default_db,
+        }
+    }
+}
+
+impl From<crate::db::TableBrief> for SqlTableDto {
+    fn from(table: crate::db::TableBrief) -> Self {
+        Self {
+            name: table.name,
+            is_view: table.is_view,
+        }
+    }
+}
+
+impl From<crate::db::ColumnBrief> for SqlColumnDto {
+    fn from(column: crate::db::ColumnBrief) -> Self {
+        Self {
+            name: column.name,
+            data_type: column.data_type,
+            nullable: column.nullable,
+            key: column.key,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1384,5 +1517,38 @@ mod tests {
             wire(TunnelStatus::Failed(String::from("port 80 in use"))),
             serde_json::json!({"kind": "failed", "message": "port 80 in use"})
         );
+    }
+
+    #[test]
+    fn sql_connection_dto_never_carries_the_password() {
+        let conn = crate::db::SqlConnection {
+            id: 3,
+            name: "local".into(),
+            kind: crate::db::SqlKind::MySql,
+            host: "127.0.0.1".into(),
+            port: 3306,
+            username: "root".into(),
+            password: "s3cret".into(),
+            default_db: Some("shop".into()),
+        };
+        let json = serde_json::to_value(SqlConnectionDto::from(conn)).expect("serialise");
+        let text = json.to_string();
+        assert!(!text.contains("s3cret"), "password leaked: {text}");
+        assert_eq!(json["kind"], "mySql");
+        assert_eq!(json["defaultDb"], "shop");
+    }
+
+    #[test]
+    fn sql_result_dto_marks_command_results_by_empty_columns() {
+        let dto = SqlResultDto {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            rows_affected: Some(3),
+            duration_ms: 12,
+            truncated: false,
+        };
+        let json = serde_json::to_value(&dto).expect("serialise");
+        assert_eq!(json["rowsAffected"], 3);
+        assert_eq!(json["durationMs"], 12);
     }
 }

@@ -163,5 +163,10 @@
     <!-- A pane with its docked strip along the bottom. -->
     <rect x="3" y="4" width="18" height="16" rx="2" />
     <line x1="3" y1="15" x2="21" y2="15" />
+  {:else if name === 'database'}
+    <!-- The classic storage cylinder: the SQL client's screen glyph. -->
+    <ellipse cx="12" cy="5" rx="8" ry="3" />
+    <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+    <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
   {/if}
 </svg>

@@ -59,6 +59,16 @@ tauri-plugin-single-instance = "2.4"
 serde_json = "1"
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
+# SQL client engine — direct MySQL/PostgreSQL connections for the query screen.
+# mysql_async is built without its default TLS stacks (native-tls/rustls pull in
+# an OpenSSL build on some targets); v1 speaks plaintext TCP, like the TUI's
+# ssh-per-host model did before known_hosts landed. tokio-postgres talks NoTls
+# for the same reason. Both are tokio-native, so commands run them inline.
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal"] }
+tokio-postgres = "0.7.19"
+# Serialises the SQL client's `dbconns.toml` — the same crate the core uses for
+# `hosts.toml`/`snippets.toml`, so every config file round-trips identically.
+toml = { workspace = true }
 
 # To restore SIGPIPE after a failed `exec` in the AppImage render retry — `std` resets
 # it as part of the child setup it runs in this process and never puts it back — and to
