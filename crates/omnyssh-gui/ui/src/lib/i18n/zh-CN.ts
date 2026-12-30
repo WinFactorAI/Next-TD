@@ -691,5 +691,6 @@ export default <Record<keyof typeof en, string>>{
   'sql.copyFailed': '复制失败：{reason}',
   'sql.queryTab': '查询 {n}',
   'sql.closeQueryTab': '关闭查询 {n}',
+  'sql.reorderQuery': '查询 {n} — 点击激活，按住拖动调整顺序',
   'sql.newQuery': '新建查询',
 };

@@ -707,5 +707,6 @@ export default {
   'sql.copyFailed': 'Copy failed: {reason}',
   'sql.queryTab': 'Query {n}',
   'sql.closeQueryTab': 'Close query {n}',
+  'sql.reorderQuery': 'Query {n} — click to activate, drag to reorder',
   'sql.newQuery': 'New query',
 } as const;

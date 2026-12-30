@@ -16,6 +16,7 @@
   import { t, translate } from '$lib/i18n';
   import { lastError } from '$lib/stores/notifications';
   import { sessions, type Session } from '$lib/stores/sessions';
+  import { sessionRestore } from '$lib/stores/sessionRestore';
   import { sqlConnections, allocateResultId, closeResult, type SqlStatementResult } from '$lib/stores/sqlClient';
   import { sqlHistory } from '$lib/stores/sqlHistory';
   import { sqlEditorPrefs, sqlEditorFontCss } from '$lib/stores/sqlEditorPrefs';
@@ -104,12 +105,159 @@
     queryTabs = queryTabs.map((q) => (q.id === activeQuery.id ? { ...q, ...patch } : q));
   }
 
+  /** Strip reorder (the sessions.move pattern, local): splice the dragged tab
+   *  to its drop index; ids never change, so numbering stays with its tab. */
+  function moveQueryTab(id: number, toIndex: number): void {
+    const from = queryTabs.findIndex((q) => q.id === id);
+    if (from === -1 || toIndex === from) return;
+    const next = [...queryTabs];
+    const [moved] = next.splice(from, 1);
+    next.splice(toIndex, 0, moved);
+    queryTabs = next;
+  }
+
+  // --- Tab-strip drag reorder ------------------------------------------------------
+  // The whole tab is the handle (a separate grip would crowd a strip this
+  // small). A press becomes a drag only once it crosses a small slop — below
+  // that it lands as the tab's ordinary click. The pointer's nearest tab is
+  // the drop target, drawn as the sidebar's accent line, rotated upright.
+  const DRAG_SLOP = 5;
+  let tabStripEl = $state<HTMLDivElement>();
+  let tabDrag = $state<{ id: number; fromIndex: number; toIndex: number } | null>(null);
+  let suppressTabClick = false;
+
+  function startTabDrag(e: PointerEvent, id: number, index: number): void {
+    if (e.button !== 0) return;
+    suppressTabClick = false;
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let dragging = false;
+    let toIndex = index;
+
+    // Nearest tab by center: works dropping left, right, and past either end
+    // of the strip, where containment hit-testing would come up empty.
+    const tabAt = (x: number): number => {
+      const strip = tabStripEl;
+      if (!strip) return -1;
+      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-tab]')];
+      let best = -1;
+      let bestDist = Infinity;
+      tabs.forEach((el, at) => {
+        const r = el.getBoundingClientRect();
+        const dist = Math.abs(x - (r.left + r.right) / 2);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = at;
+        }
+      });
+      return best;
+    };
+    const move = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < DRAG_SLOP && Math.abs(ev.clientY - startY) < DRAG_SLOP) return;
+        dragging = true;
+        tabDrag = { id, fromIndex: index, toIndex: index };
+      }
+      const target = tabAt(ev.clientX);
+      if (target !== -1 && target !== toIndex) {
+        toIndex = target;
+        tabDrag = { id, fromIndex: index, toIndex: target };
+      }
+    };
+    const finish = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      if (dragging) {
+        // The drag gesture swallows the activation click that follows it.
+        suppressTabClick = true;
+        if (toIndex !== index) moveQueryTab(id, toIndex);
+      }
+      tabDrag = null;
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('lostpointercapture', finish);
+  }
+
+  function activateQueryTab(id: number): void {
+    if (suppressTabClick) {
+      suppressTabClick = false;
+      return;
+    }
+    activeQueryId = id;
+  }
+
+  // --- Query-tab persistence -------------------------------------------------------
+  // The strip's shape (tabs in order, which one active, every draft) follows
+  // the session-restore snapshot, so a reopened SQL session reopens with its
+  // queries. Notes are debounced: the draft changes per keystroke and each
+  // note rewrites the snapshot to disk — a burst should land as one write.
+  let noteTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    const drafts = queryTabs.map((q) => q.draft);
+    const activeIndex = Math.max(0, queryTabs.findIndex((q) => q.id === activeQueryId));
+    if (noteTimer) clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => {
+      noteTimer = null;
+      sessionRestore.noteQueries(session.id, { drafts, activeIndex });
+    }, 300);
+  });
+
   $effect(() => {
     dbSelect = selectedDatabase ?? '';
   });
 
+  /** The session's connection, waiting briefly for the page-level load: a
+   *  restored session mounts before the connections IPC lands, so an empty
+   *  store at mount means "in flight", not "missing". The wait is bounded —
+   *  a genuinely failed load still reaches the missing-connection error
+   *  instead of hanging the connecting dot. */
+  async function findConnection(name: string): Promise<SqlConnectionDto | undefined> {
+    const list = get(sqlConnections);
+    if (list.length > 0) return list.find((c) => c.name === name);
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        resolve(get(sqlConnections).find((c) => c.name === name));
+      };
+      const off = sqlConnections.subscribe((current) => {
+        if (current.length > 0) finish();
+      });
+      const timer = setTimeout(finish, 3000);
+    });
+  }
+
+  // Close-during-wait guard: the awaits below (connection wait, connect IPC)
+  // can straddle the user closing the tab — a late result must not leak a
+  // backend handle the destroy below never saw.
+  let disposed = false;
+
   onMount(async () => {
-    const connection = get(sqlConnections).find((c) => c.name === session.hostName);
+    // Remembered tabs first, so the first paint already shows them: drafts in
+    // strip order, the remembered tab active, results empty (they need a rerun).
+    // Ids mint from 0 so the labels read 1..n in strip order — within a session
+    // labels track creation identity, but across a restart that identity is
+    // gone and sequential numbering is the only stable reading left.
+    const remembered = sessionRestore.takeQueries(session.id);
+    if (remembered && remembered.drafts.length > 0) {
+      nextQueryId = 0;
+      const restored = remembered.drafts.map(
+        (draft): QueryTab => ({ id: nextQueryId++, draft, results: [], activeResult: null })
+      );
+      queryTabs = restored;
+      activeQueryId = restored[Math.min(remembered.activeIndex, restored.length - 1)].id;
+    }
+
+    const connection = await findConnection(session.hostName);
+    if (disposed) return;
     if (!connection) {
       openError = translate('sql.connectionMissing', { name: session.hostName });
       sessions.setStatus(session.id, 'failed');
@@ -117,6 +265,10 @@
     }
     try {
       const connected = await sqlConnect(connection.id);
+      if (disposed) {
+        void sqlDisconnect(connected.handle);
+        return;
+      }
       live = { handle: connected.handle, connection, version: connected.version };
       sessions.setStatus(session.id, 'connected');
       databases = await sqlListDatabases(connected.handle);
@@ -131,6 +283,13 @@
   });
 
   onDestroy(() => {
+    disposed = true;
+    // Forget this session's query tabs before anything else: a pending note
+    // timer must not resurrect them after the close, and the map is keyed by
+    // a live-session id that never returns (a later spawn of the same
+    // connection starts blank unless the snapshot remembers it again).
+    if (noteTimer) clearTimeout(noteTimer);
+    sessionRestore.noteQueries(session.id, null);
     // The close-confirm's Cancel keeps the component (and connection) alive;
     // this runs only for a real close, so a query still running finishes first
     // (the backend drops the last Arc once it does).
@@ -446,19 +605,32 @@
 
       <!-- Query tabs: one editor + result run each, the DBeaver model. The
            strip hides while a single empty tab is all there is — a fresh
-           window should look like a fresh window, not a tab bar. -->
+           window should look like a fresh window, not a tab bar. Each tab is
+           also its own drag handle: press, slop, then drop on the nearest tab
+           (accent line) to reorder; the strip's order is remembered. -->
       {#if queryTabs.length > 1 || (activeQuery && (activeQuery.draft !== '' || activeQuery.results.length > 0))}
-        <div class="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-default bg-surface px-2 py-1.5">
+        <div
+          bind:this={tabStripEl}
+          class="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-default bg-surface px-2 py-1.5"
+        >
           {#each queryTabs as tab, i (tab.id)}
             <button
               type="button"
-              class="group flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tab.id ===
+              data-tab
+              class="group relative flex shrink-0 touch-none items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus {tab.id ===
               activeQueryId
                 ? 'bg-surface-inset text-fg'
-                : 'text-muted hover:bg-surface-inset hover:text-fg'}"
+                : 'text-muted hover:bg-surface-inset hover:text-fg'} {tabDrag?.id === tab.id
+                ? 'opacity-40'
+                : ''}"
               aria-current={tab.id === activeQueryId ? 'true' : undefined}
-              onclick={() => (activeQueryId = tab.id)}
+              title={$t('sql.reorderQuery', { n: tab.id + 1 })}
+              onclick={() => activateQueryTab(tab.id)}
+              onpointerdown={(e) => startTabDrag(e, tab.id, i)}
             >
+              {#if tabDrag && tabDrag.toIndex === i && tabDrag.fromIndex !== i}
+                <span class="absolute -left-0.5 bottom-0.5 top-0.5 z-10 w-0.5 rounded bg-accent"></span>
+              {/if}
               <span class="max-w-40 truncate">{$t('sql.queryTab', { n: tab.id + 1 })}</span>
               <span
                 class="rounded p-0.5 text-faint opacity-0 transition hover:text-fg group-hover:opacity-100"
@@ -467,6 +639,10 @@
                 aria-label={$t('sql.closeQueryTab', { n: tab.id + 1 })}
                 onclick={(e) => {
                   e.stopPropagation();
+                  if (suppressTabClick) {
+                    suppressTabClick = false;
+                    return;
+                  }
                   closeQueryTab(tab.id);
                 }}
                 onkeydown={(e) => {

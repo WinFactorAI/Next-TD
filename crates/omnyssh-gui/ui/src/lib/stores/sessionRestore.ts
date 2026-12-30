@@ -17,10 +17,28 @@ const STORE_FILE = 'settings.json';
 const ENABLED_KEY = 'sessionRestore';
 const SNAPSHOT_KEY = 'openSessions';
 
-/** One remembered tab: the kind and the name it was spawned with. */
+/** One query tab of a SQL session: just the editor draft. Results are
+ *  deliberately not kept — they only mean something after a rerun. */
+export interface QueryTabRecord {
+  draft: string;
+}
+
+/** One remembered tab: the kind and the name it was spawned with. SQL tabs
+ *  additionally carry their query tabs (DBeaver model: one connection, many
+ *  queries), so a reopened SQL session reopens with the queries it had. */
 export interface OpenSessionRecord {
   kind: SessionKind;
   hostName: string;
+  queries?: QueryTabRecord[];
+  /** Index into `queries` — which query tab was active. */
+  activeQuery?: number;
+}
+
+/** A live SQL session's query-tab state, as the view reports it: the drafts
+ *  in strip order plus which tab was active. */
+export interface SessionQueries {
+  drafts: string[];
+  activeIndex: number;
 }
 
 /** The persisted snapshot: the tab list in order (duplicates kept — two
@@ -32,10 +50,20 @@ export interface SessionSnapshot {
 
 const KINDS: readonly SessionKind[] = ['terminal', 'sftp', 'sql'];
 
+/** Stored query tabs into valid ones; junk entries drop out individually. */
+function parseQueries(raw: unknown): QueryTabRecord[] {
+  return Array.isArray(raw)
+    ? raw.filter(
+        (q): q is QueryTabRecord =>
+          typeof q === 'object' && q !== null && typeof (q as QueryTabRecord).draft === 'string'
+      )
+    : [];
+}
+
 /** Any stored shape into a valid snapshot; junk falls back to empty. */
 export function parseSnapshot(raw: unknown): SessionSnapshot {
   const v = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
-  const records = Array.isArray(v.records)
+  const base = Array.isArray(v.records)
     ? v.records.filter(
         (r): r is OpenSessionRecord =>
           typeof r === 'object' &&
@@ -45,6 +73,16 @@ export function parseSnapshot(raw: unknown): SessionSnapshot {
           (r as OpenSessionRecord).hostName !== ''
       )
     : [];
+  const records = base.map((r) => {
+    const rec = r as unknown as Record<string, unknown>;
+    const queries = parseQueries(rec.queries);
+    if (queries.length === 0) return { kind: r.kind, hostName: r.hostName };
+    const activeQuery =
+      typeof rec.activeQuery === 'number' && Number.isInteger(rec.activeQuery)
+        ? Math.min(Math.max(0, rec.activeQuery), queries.length - 1)
+        : queries.length - 1;
+    return { kind: r.kind, hostName: r.hostName, queries, activeQuery };
+  });
   const activeIndex =
     typeof v.activeIndex === 'number' && Number.isInteger(v.activeIndex)
       ? Math.min(Math.max(0, v.activeIndex), Math.max(0, records.length - 1))
@@ -53,8 +91,26 @@ export function parseSnapshot(raw: unknown): SessionSnapshot {
 }
 
 /** The pure half of the snapshot: what to remember for a session list. */
-export function snapshotOf(list: Session[], activeId: number | null): SessionSnapshot {
-  const records = list.map((s) => ({ kind: s.kind, hostName: s.hostName }));
+export function snapshotOf(
+  list: Session[],
+  activeId: number | null,
+  queries?: ReadonlyMap<number, SessionQueries>
+): SessionSnapshot {
+  const records = list.map((s) => {
+    const base: OpenSessionRecord = { kind: s.kind, hostName: s.hostName };
+    const q = queries?.get(s.id);
+    // A lone empty draft is a fresh window's blank slate — recording it would
+    // only bloat the snapshot; restore opens that state by default anyway.
+    const meaningful = !!q && (q.drafts.length > 1 || q.drafts.some((d) => d !== ''));
+    if (s.kind === 'sql' && q && meaningful) {
+      return {
+        ...base,
+        queries: q.drafts.map((draft) => ({ draft })),
+        activeQuery: Math.min(Math.max(0, q.activeIndex), q.drafts.length - 1)
+      };
+    }
+    return base;
+  });
   const activeIndex = activeId === null ? records.length - 1 : Math.max(0, list.findIndex((s) => s.id === activeId));
   return { records, activeIndex };
 }
@@ -115,6 +171,11 @@ function createSessionRestore() {
   let interacted = false;
   let capturing = false;
 
+  // Live query-tab state per SQL session id. Restore re-keys a record's tabs
+  // to the fresh id as it spawns; the view consumes them with takeQueries and
+  // keeps this map current through noteQueries until it closes.
+  const sessionQueries = new Map<number, SessionQueries>();
+
   function apply(on: boolean, user: boolean): void {
     enabled = on;
     set(on);
@@ -123,6 +184,15 @@ function createSessionRestore() {
       mirrorLocal(ENABLED_LOCAL, on ? 'on' : 'off');
       void persistStore(ENABLED_KEY, on);
     }
+  }
+
+  /** One snapshot rewrite from the current live state — the single write path
+   *  shared by the sessions subscription and the query-tab notes. */
+  function writeSnapshot(): void {
+    if (!enabled) return;
+    const snapshot = snapshotOf(get(sessions), activeSessionId(), sessionQueries);
+    mirrorLocal(SNAPSHOT_LOCAL, JSON.stringify(snapshot));
+    void persistStore(SNAPSHOT_KEY, snapshot);
   }
 
   return {
@@ -141,7 +211,9 @@ function createSessionRestore() {
     /** One-shot: reopen the remembered tabs (fresh ids, connecting state) and
      *  re-activate the one that was active. Called from the layout's onMount,
      *  before `startCapture` so the reopen itself is not mistaken for a fresh
-     *  user choice — it writes back exactly what it read. */
+     *  user choice — it writes back exactly what it read. A SQL record's
+     *  query tabs follow it into the fresh session — spawn mints new ids, so
+     *  the remembered tabs are re-keyed here for the view to pick up. */
     restore(): void {
       if (!enabled) return;
       const snapshot = mirroredSnapshot();
@@ -150,6 +222,12 @@ function createSessionRestore() {
       let lastId = -1;
       snapshot.records.forEach((record, index) => {
         const spawned = spawnSession(record.kind, record.hostName);
+        if (record.queries && record.queries.length > 0) {
+          sessionQueries.set(spawned.id, {
+            drafts: record.queries.map((q) => q.draft),
+            activeIndex: record.activeQuery ?? record.queries.length - 1
+          });
+        }
         lastId = spawned.id;
         if (index === snapshot.activeIndex) activeId = spawned.id;
       });
@@ -171,11 +249,24 @@ function createSessionRestore() {
           initialized = list.length > 0;
           if (list.length === 0) return;
         }
-        if (!enabled) return;
-        const snapshot = snapshotOf(list, activeSessionId());
-        mirrorLocal(SNAPSHOT_LOCAL, JSON.stringify(snapshot));
-        void persistStore(SNAPSHOT_KEY, snapshot);
+        writeSnapshot();
       });
+    },
+    /** Record (or, on null, forget) one SQL session's query tabs; the snapshot
+     *  rewrite follows immediately, so a crash loses at most the last edit.
+     *  Callers may burst (one note per keystroke) — they debounce themselves. */
+    noteQueries(id: number, tabs: SessionQueries | null): void {
+      if (tabs) sessionQueries.set(id, tabs);
+      else sessionQueries.delete(id);
+      if (capturing) writeSnapshot();
+    },
+    /** Consume the remembered query tabs for a session — one-shot, so closing
+     *  and reopening the same connection starts clean unless the snapshot
+     *  remembers the new tabs again. */
+    takeQueries(id: number): SessionQueries | null {
+      const tabs = sessionQueries.get(id) ?? null;
+      sessionQueries.delete(id);
+      return tabs;
     }
   };
 }
