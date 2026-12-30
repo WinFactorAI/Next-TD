@@ -162,10 +162,7 @@ pub async fn columns(
 /// [`ROW_LIMIT`] are dropped (with `truncated` set) rather than streamed —
 /// the query tool's contract is a bounded grid, not an export.
 pub async fn execute(client: &Client, sql: &str) -> Result<Outcome, String> {
-    let messages = client
-        .simple_query(sql)
-        .await
-        .map_err(|e| format!("{e}"))?;
+    let messages = client.simple_query(sql).await.map_err(|e| format!("{e}"))?;
     let mut outcome = Outcome::default();
     for message in messages {
         match message {
@@ -179,9 +176,7 @@ pub async fn execute(client: &Client, sql: &str) -> Result<Outcome, String> {
                     outcome.truncated = true;
                     continue;
                 }
-                let cells = (0..row.columns().len())
-                    .map(|i| cell(&row, i))
-                    .collect();
+                let cells = (0..row.columns().len()).map(|i| cell(&row, i)).collect();
                 outcome.rows.push(cells);
             }
             SimpleQueryMessage::CommandComplete(rows) => {

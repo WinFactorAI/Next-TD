@@ -12,8 +12,8 @@ use tokio::sync::Mutex;
 
 use crate::db::{self, DbHandle, SqlConnection, SqlKind};
 use crate::dto::{
-    SqlConnectionDto, SqlConnectionInputDto, SqlConnectDto, SqlColumnDto, SqlKindDto,
-    SqlResultDto, SqlTableDto,
+    SqlColumnDto, SqlConnectDto, SqlConnectionDto, SqlConnectionInputDto, SqlKindDto, SqlResultDto,
+    SqlTableDto,
 };
 use crate::error::CommandError;
 use crate::state::GuiState;
@@ -195,7 +195,9 @@ fn live_handle(state: &GuiState, id: u32) -> Result<Arc<Mutex<DbHandle>>, Comman
 }
 
 /// Applies the statement timeout and flattens driver errors into `CommandError`.
-async fn bounded<T>(future: impl std::future::Future<Output = Result<T, String>>) -> Result<T, CommandError> {
+async fn bounded<T>(
+    future: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, CommandError> {
     match tokio::time::timeout(EXEC_TIMEOUT, future).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(message)) => Err(CommandError { message }),
@@ -231,7 +233,11 @@ async fn connect_bounded(record: &SqlConnection) -> Result<(DbHandle, String), C
 /// (when there is one): a blank password keeps the stored secret, an absent
 /// `api_server` keeps the stored source — the editor never shows either field,
 /// so its saves must not blank them.
-fn merge(input: &SqlConnectionInputDto, existing: Option<&SqlConnection>, id: u32) -> SqlConnection {
+fn merge(
+    input: &SqlConnectionInputDto,
+    existing: Option<&SqlConnection>,
+    id: u32,
+) -> SqlConnection {
     let password = match input.password.as_deref() {
         Some(p) if !p.is_empty() => p.to_string(),
         _ => existing.map(|c| c.password.clone()).unwrap_or_default(),
@@ -258,6 +264,9 @@ fn merge(input: &SqlConnectionInputDto, existing: Option<&SqlConnection>, id: u3
             .filter(|db| !db.is_empty())
             .map(str::to_string),
         api_server,
+        // The form owns tags outright (unlike the two secrets above), so they
+        // replace the stored list — the `upsert` hosts twin.
+        tags: input.tags.clone(),
     }
 }
 
@@ -346,6 +355,7 @@ mod tests {
             password: password.map(str::to_string),
             default_db: Some("  ".into()), // trims to None
             api_server: None,
+            tags: vec![],
         }
     }
 
@@ -359,7 +369,8 @@ mod tests {
             username: "root".into(),
             password: password.into(),
             default_db: None,
-api_server: None,
+            api_server: None,
+            tags: vec![],
         }
     }
 
@@ -422,12 +433,14 @@ api_server: None,
                 password: None,
                 default_db: None,
                 api_server: Some("srv1".to_owned()),
+                tags: vec!["prod".to_owned()],
             },
             &list,
         );
         assert_eq!(update.id, 9);
         assert_eq!(update.password, "kept");
         assert_eq!(update.api_server.as_deref(), Some("srv1"));
+        assert_eq!(update.tags, vec!["prod".to_owned()]);
         // No name match: the next id, fresh (here empty) secret. (The helper
         // `input` is named "local", which stored(2) also is — a by-name match
         // by design — so the no-match case needs its own name.)
@@ -442,11 +455,25 @@ api_server: None,
                 password: None,
                 default_db: None,
                 api_server: None,
+                tags: vec![],
             },
             &list,
         );
         assert_eq!(fresh.id, 10);
         assert_eq!(fresh.password, "");
         assert_eq!(fresh.api_server, None);
+        assert_eq!(fresh.tags, Vec::<String>::new());
+    }
+
+    #[test]
+    fn typed_tags_replace_the_stored_ones() {
+        // Tags belong to the form (unlike the password/api_server secrets),
+        // so a save says what the list should be — the `upsert` hosts twin.
+        let mut tagged = stored(4, "old-secret");
+        tagged.tags = vec!["old".to_owned()];
+        let mut payload = input(Some(4), None);
+        payload.tags = vec!["prod".to_owned(), "web".to_owned()];
+        let record = resolve(&payload, &[tagged]);
+        assert_eq!(record.tags, vec!["prod".to_owned(), "web".to_owned()]);
     }
 }

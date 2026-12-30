@@ -74,8 +74,12 @@ describe('asset mapping', () => {
       username: 'app',
       password: 'pw',
       defaultDb: undefined,
-      apiServer: 'srv1'
+      apiServer: 'srv1',
+      tags: []
     });
+    // The asset's tags ride along — they drive the db-card grouping.
+    const [tagged] = buildAssetRows([asset({ name: 'db', protocol: 'mysql', tags: ['prod', 'web'] })], new Set(), '');
+    expect(assetToSqlConnection(tagged).tags).toEqual(['prod', 'web']);
     // Port falls back to the dialect default when the asset carries none.
     const [my] = buildAssetRows([asset({ name: 'm', protocol: 'mysql' })], new Set(), '');
     expect(assetToSqlConnection(my).port).toBe(3306);
@@ -287,5 +291,14 @@ describe('full-sync payloads (dashboard sync button)', () => {
       { name: 'a', command: 'ls', scope: 'global' },
       { name: 'b', command: 'df', scope: 'global' }
     ]);
+  });
+
+  it('db-protocol assets stay out of the host sync batch', () => {
+    const inputs = buildSyncInputs(
+      [asset({ name: 'shop', protocol: 'mysql' }), asset({ name: 'pg', protocol: 'postgres' }), asset({ name: 'web', protocol: 'ssh' })],
+      new Map(),
+      'root'
+    );
+    expect(inputs.map((h) => h.name)).toEqual(['web']);
   });
 });

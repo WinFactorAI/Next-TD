@@ -837,6 +837,10 @@ pub struct SqlConnectionDto {
     /// absent for hand-added ones. Drives the dashboard's per-server tabs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_server: Option<String>,
+    /// Organisational tags, the `HostDto` twin: the first non-blank tag drives
+    /// the dashboard's db-card grouping. Always serialised — the dashboard
+    /// slices it unguarded, so an empty list must cross as `[]`, not vanish.
+    pub tags: Vec<String>,
 }
 
 /// Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
@@ -859,6 +863,10 @@ pub struct SqlConnectionInputDto {
     pub default_db: Option<String>,
     #[serde(default)]
     pub api_server: Option<String>,
+    // `tags[]` is required on the wire like `HostInputDto`'s; the editor form
+    // always sends an array, so no `serde(default)` — that would emit an
+    // optional `tags?` and drift from the hosts shape.
+    pub tags: Vec<String>,
 }
 
 /// A live connection as `sql_connect` hands it back: the handle id every
@@ -923,6 +931,7 @@ impl From<crate::db::SqlConnection> for SqlConnectionDto {
             username: conn.username,
             default_db: conn.default_db,
             api_server: conn.api_server,
+            tags: conn.tags,
         }
     }
 }
@@ -1543,13 +1552,16 @@ mod tests {
             username: "root".into(),
             password: "s3cret".into(),
             default_db: Some("shop".into()),
-api_server: None,
+            api_server: None,
+            tags: vec!["prod".into()],
         };
         let json = serde_json::to_value(SqlConnectionDto::from(conn)).expect("serialise");
         let text = json.to_string();
         assert!(!text.contains("s3cret"), "password leaked: {text}");
         assert_eq!(json["kind"], "mySql");
         assert_eq!(json["defaultDb"], "shop");
+        // Tags ride along for the dashboard's grouping, empty or not.
+        assert_eq!(json["tags"], serde_json::json!(["prod"]));
     }
 
     #[test]

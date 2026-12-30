@@ -29,7 +29,9 @@
     host: '',
     port: 3306,
     username: 'root',
-    defaultDb: ''
+    defaultDb: '',
+    // Comma-separated like the host editor's tags field (`hostForm`'s twin).
+    tags: ''
   });
 
   // Seeded once from `connection`; the modal is remounted per open (the dialog
@@ -43,7 +45,8 @@
           host: connection.host,
           port: connection.port,
           username: connection.username,
-          defaultDb: connection.defaultDb ?? ''
+          defaultDb: connection.defaultDb ?? '',
+          tags: connection.tags.join(', ')
         }
       : defaults()
   );
@@ -62,7 +65,11 @@
       port: form.port,
       username: form.username,
       password: password || null,
-      defaultDb: form.defaultDb.trim() || null
+      defaultDb: form.defaultDb.trim() || null,
+      tags: form.tags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
     };
   }
 
@@ -175,6 +182,14 @@
             autocomplete="new-password"
           />
         </label>
+      </div>
+
+      <div class="space-y-1">
+        <label class={label}>
+          <span>{$t('common.tags')}</span>
+          <input bind:value={form.tags} class={field} placeholder="ops, deploy" />
+        </label>
+        <p class="text-[11px] text-faint">{$t('sql.tagsHint')}</p>
       </div>
 
       {#if testResult}

@@ -185,7 +185,8 @@ describe('palette store — modes & picker resolution', () => {
       host: '127.0.0.1',
       port: 3306,
       username: 'root',
-      defaultDb: null
+      defaultDb: null,
+      tags: []
     };
     palette.chooseDb(chosen);
     await expect(pending).resolves.toEqual(chosen);
@@ -200,8 +201,8 @@ describe('palette store — modes & picker resolution', () => {
 
   it('the db picker lists only connections, filtered by the query', () => {
     const connections = [
-      { id: 1, name: 'local mysql', kind: 'mySql' as const, host: '127.0.0.1', port: 3306, username: 'root', defaultDb: null },
-      { id: 2, name: 'prod pg', kind: 'postgres' as const, host: 'db.example.com', port: 5432, username: 'app', defaultDb: 'app' }
+      { id: 1, name: 'local mysql', kind: 'mySql' as const, host: '127.0.0.1', port: 3306, username: 'root', defaultDb: null, tags: [] },
+      { id: 2, name: 'prod pg', kind: 'postgres' as const, host: 'db.example.com', port: 5432, username: 'app', defaultDb: 'app', tags: ['prod'] }
     ];
     const items = paletteItems('pickDb', [], [], '', connections);
     expect(items).toHaveLength(2);

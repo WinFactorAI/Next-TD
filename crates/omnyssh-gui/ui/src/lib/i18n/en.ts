@@ -676,6 +676,7 @@ export default {
   'sql.passwordKeep': 'Leave blank to keep the stored one',
   'sql.defaultDb': 'Database',
   'sql.defaultDb.hint': 'PostgreSQL connects to this database; MySQL selects it after connect.',
+  'sql.tagsHint': 'The first tag groups the connection on the dashboard.',
   'sql.test': 'Test',
   'sql.testing': 'Testing…',
   'sql.testOk': 'Connected — server {version}',

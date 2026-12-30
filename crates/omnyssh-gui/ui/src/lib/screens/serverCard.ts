@@ -11,6 +11,7 @@ import type {
   ProcessDto,
   ServiceDto,
   ServiceKindDto,
+  SqlConnectionDto,
   TunnelStatusDto
 } from '$lib/bindings';
 import type { Status } from '$lib/theme';
@@ -384,6 +385,23 @@ export function groupByTag(cards: ServerCard[]): CardGroup[] {
   }
   return [...sections]
     .map(([tag, cards]) => ({ tag, cards }))
+    .sort((a, b) => (a.tag === null ? 1 : b.tag === null ? -1 : byTagName(a.tag, b.tag)));
+}
+
+/** The db-card twin of `groupByTag`: a connection sits under its first
+ *  non-blank tag, sections sort the same way, "Untagged" last. */
+export function groupConnectionsByTag(
+  connections: SqlConnectionDto[]
+): { tag: string | null; connections: SqlConnectionDto[] }[] {
+  const sections = new Map<string | null, SqlConnectionDto[]>();
+  for (const connection of connections) {
+    const tag = connection.tags.map((t) => t.trim()).find((t) => t !== '') ?? null;
+    const section = sections.get(tag);
+    if (section) section.push(connection);
+    else sections.set(tag, [connection]);
+  }
+  return [...sections]
+    .map(([tag, connections]) => ({ tag, connections }))
     .sort((a, b) => (a.tag === null ? 1 : b.tag === null ? -1 : byTagName(a.tag, b.tag)));
 }
 

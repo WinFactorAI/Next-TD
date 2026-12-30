@@ -12,8 +12,8 @@ use crate::commands::hosts::upsert;
 use crate::commands::sql::resolve_import;
 use crate::db;
 use crate::dto::{
-    ApiAssetBatchDto, ApiCommandBatchDto, ApiPingDto, HostInputDto, ImportSummaryDto,
-    SqlConnectionInputDto, SnippetDto,
+    ApiAssetBatchDto, ApiCommandBatchDto, ApiPingDto, HostInputDto, ImportSummaryDto, SnippetDto,
+    SqlConnectionInputDto,
 };
 use crate::error::CommandError;
 
@@ -284,6 +284,7 @@ password = "kept-secret"
             password: None,
             default_db: None,
             api_server: Some("srv1".to_owned()),
+            tags: vec!["prod".to_owned()],
         };
         let db_new = SqlConnectionInputDto {
             id: None,
@@ -295,6 +296,7 @@ password = "kept-secret"
             password: Some("fresh".to_owned()),
             default_db: None,
             api_server: Some("srv1".to_owned()),
+            tags: vec![],
         };
 
         let summary = import_api_data(vec![host], vec![snippet], vec![db_update, db_new])
@@ -319,9 +321,11 @@ password = "kept-secret"
         assert_eq!(prod.port, 3307, "fields the batch carries do update");
         assert_eq!(prod.password, "kept-secret");
         assert_eq!(prod.api_server.as_deref(), Some("srv1"));
+        assert_eq!(prod.tags, vec!["prod".to_owned()]);
         let analytics = conns.iter().find(|c| c.name == "analytics").unwrap();
         assert_eq!(analytics.id, 4, "a new connection mints the next id");
         assert_eq!(analytics.password, "fresh");
         assert_eq!(analytics.api_server.as_deref(), Some("srv1"));
+        assert_eq!(analytics.tags, Vec::<String>::new());
     }
 }

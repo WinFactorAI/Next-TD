@@ -168,7 +168,10 @@ export function assetToSqlConnection(row: AssetRow, apiServer?: string): SqlConn
     username: row.user,
     password: row.asset.password?.trim() || undefined,
     defaultDb: undefined,
-    apiServer
+    apiServer,
+    // Same defensive `?.` as the host payload: the run must never die on a
+    // missing array, and the asset's tags drive the db-card grouping.
+    tags: row.asset.tags?.slice() ?? []
   };
 }
 
@@ -191,7 +194,9 @@ export function commandToSnippet(row: CommandRow, apiServer?: string): SnippetDt
  *  becomes an upsert — existing names update in place (the dialog's opt-in
  *  default is deliberately skipped here), new ones keep the `#2` batch dedup.
  *  A blank resolved user is "unknown", not "none": it falls back to the user
- *  the local host already has, so a sync never regresses a working login. */
+ *  the local host already has, so a sync never regresses a working login.
+ *  Db-protocol rows stay out entirely - they ride buildSyncDbInputs
+ *  instead, never a host card. */
 export function buildSyncInputs(
   assets: ApiAssetDto[],
   existingUsers: ReadonlyMap<string, string>,
@@ -201,7 +206,7 @@ export function buildSyncInputs(
 ): HostInputDto[] {
   const rows = buildAssetRows(assets, new Set(existingUsers.keys()), defaultUser);
   return rows
-    .filter((r) => r.importable)
+    .filter((r) => r.importable && !r.dbKind)
     .map((r) => {
       const user = r.user || existingUsers.get(r.hostName) || '';
       return assetToHostInput(user === r.user ? r : { ...r, user }, apiServer, keyPaths);

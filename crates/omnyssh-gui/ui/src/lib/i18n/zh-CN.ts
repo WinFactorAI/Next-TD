@@ -660,6 +660,7 @@ export default <Record<keyof typeof en, string>>{
   'sql.passwordKeep': '留空保持原密码不变',
   'sql.defaultDb': '数据库',
   'sql.defaultDb.hint': 'PostgreSQL 连接时即进入该库；MySQL 连接后切换到该库。',
+  'sql.tagsHint': '第一个标签用于在仪表盘中对此连接分组。',
   'sql.test': '测试',
   'sql.testing': '测试中…',
   'sql.testOk': '连接成功 — 服务器版本 {version}',

@@ -1099,14 +1099,20 @@ export type SqlConnectionDto = { id: number; name: string; kind: SqlKindDto; hos
  * The API server entry the connection was imported from, when it was —
  * absent for hand-added ones. Drives the dashboard's per-server tabs.
  */
-apiServer?: string | null }
+apiServer?: string | null; 
+/**
+ * Organisational tags, the `HostDto` twin: the first non-blank tag drives
+ * the dashboard's db-card grouping. Always serialised — the dashboard
+ * slices it unguarded, so an empty list must cross as `[]`, not vanish.
+ */
+tags: string[] }
 /**
  * Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
  * arrives here but never travels back out; `None` on an edit keeps the
  * stored one. `id` absent means "assign a new id". `api_server` attributes an
  * API import to its server; absent on an edit keeps the stored source.
  */
-export type SqlConnectionInputDto = { id?: number | null; name: string; kind: SqlKindDto; host: string; port: number; username: string; password?: string | null; defaultDb?: string | null; apiServer?: string | null }
+export type SqlConnectionInputDto = { id?: number | null; name: string; kind: SqlKindDto; host: string; port: number; username: string; password?: string | null; defaultDb?: string | null; apiServer?: string | null; tags: string[] }
 /**
  * Which wire protocol a saved SQL connection speaks. Tagged in camelCase like
  * `HostSourceDto`, so the TS side narrows on the same shape it persists.

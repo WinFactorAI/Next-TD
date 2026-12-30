@@ -121,7 +121,8 @@ pub async fn columns(
         out.push(ColumnBrief {
             name: value_to_cell(values[0].clone()).unwrap_or_default(),
             data_type: value_to_cell(values[1].clone()).unwrap_or_default(),
-            nullable: value_to_cell(values[2].clone()).is_some_and(|n| n.eq_ignore_ascii_case("YES")),
+            nullable: value_to_cell(values[2].clone())
+                .is_some_and(|n| n.eq_ignore_ascii_case("YES")),
             key: value_to_cell(values[3].clone()).filter(|k| !k.is_empty()),
         });
     }
@@ -134,12 +135,13 @@ pub async fn columns(
 /// Rows past [`ROW_LIMIT`] are dropped (with `truncated` set) rather than
 /// streamed — the query tool's contract is a bounded grid, not an export.
 pub async fn execute(conn: &mut Conn, sql: &str) -> Result<Outcome, String> {
-    let mut result = conn
-        .query_iter(sql)
-        .await
-        .map_err(|e| format!("{e}"))?;
+    let mut result = conn.query_iter(sql).await.map_err(|e| format!("{e}"))?;
     let mut outcome = Outcome {
-        columns: result.columns_ref().iter().map(|c| c.name_str().into_owned()).collect(),
+        columns: result
+            .columns_ref()
+            .iter()
+            .map(|c| c.name_str().into_owned())
+            .collect(),
         ..Outcome::default()
     };
     let has_result_set = !outcome.columns.is_empty();
@@ -148,7 +150,9 @@ pub async fn execute(conn: &mut Conn, sql: &str) -> Result<Outcome, String> {
             outcome.truncated = true;
             break;
         }
-        outcome.rows.push(row.unwrap().into_iter().map(value_to_cell).collect());
+        outcome
+            .rows
+            .push(row.unwrap().into_iter().map(value_to_cell).collect());
     }
     if !has_result_set {
         outcome.rows_affected = Some(result.affected_rows());
@@ -176,7 +180,9 @@ pub(crate) fn value_to_cell(value: Value) -> Option<String> {
         )),
         Value::Time(negative, days, hour, minute, second, micros) => {
             let sign = if negative { "-" } else { "" };
-            Some(format!("{sign}{days}d {hour:02}:{minute:02}:{second:02}.{micros:06}"))
+            Some(format!(
+                "{sign}{days}d {hour:02}:{minute:02}:{second:02}.{micros:06}"
+            ))
         }
     }
 }

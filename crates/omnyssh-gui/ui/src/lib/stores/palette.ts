@@ -28,7 +28,7 @@ function hostHaystack(h: HostDto): string {
 }
 
 function connectionHaystack(c: SqlConnectionDto): string {
-  return `${c.name} ${c.host} ${c.username} ${c.kind}`.toLowerCase();
+  return `${c.name} ${c.host} ${c.username} ${c.kind} ${c.tags.join(' ')}`.toLowerCase();
 }
 
 function sessionHaystack(s: Session): string {

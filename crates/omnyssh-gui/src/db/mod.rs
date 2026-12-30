@@ -48,6 +48,10 @@ pub struct SqlConnection {
     /// cards. `None` for hand-added connections.
     #[serde(default)]
     pub api_server: Option<String>,
+    /// Organisational tags, the hosts twin: first non-blank tag drives
+    /// the dashboard db-card grouping, the way it drives host cards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// The two supported wire protocols. Drives every dispatch in the driver layer.
@@ -82,8 +86,8 @@ pub fn load_connections() -> Result<Vec<SqlConnection>, String> {
     }
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let file: DbConnsFile = toml::from_str(&raw)
-        .map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
+    let file: DbConnsFile =
+        toml::from_str(&raw).map_err(|e| format!("cannot parse {}: {e}", path.display()))?;
     Ok(file.connections)
 }
 
@@ -148,7 +152,11 @@ impl DbHandle {
         }
     }
 
-    pub async fn columns(&mut self, database: &str, table: &str) -> Result<Vec<ColumnBrief>, String> {
+    pub async fn columns(
+        &mut self,
+        database: &str,
+        table: &str,
+    ) -> Result<Vec<ColumnBrief>, String> {
         match self {
             DbHandle::MySql(conn) => mysql::columns(conn, database, table).await,
             DbHandle::Postgres(client) => postgres::columns(client, database, table).await,
@@ -299,7 +307,8 @@ mod tests {
             username: "root".into(),
             password: "s3cret'\"\\".into(),
             default_db: Some("shop".into()),
-api_server: None,
+            api_server: None,
+            tags: vec!["prod".into()],
         }];
         // Serialise directly (no filesystem in unit tests): the TOML wire form
         // must carry every field, including the password, verbatim.

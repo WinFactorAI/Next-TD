@@ -15,6 +15,7 @@
     filterHosts,
     filterByServer,
     groupByTag,
+    groupConnectionsByTag,
     sortCards,
     moveCard,
     orderKeys,
@@ -546,6 +547,10 @@
         : dbCards.filter((c) => c.apiServer === activeTab)
   );
 
+  // Group-by-tag covers db cards too (`groupByTag`'s twin): the connection's
+  // first non-blank tag names its section, the `g` toggle driving both kinds.
+  const dbGroups = $derived($dashboardView.groupByTag ? groupConnectionsByTag(dbShown) : null);
+
   // Host-first auto key-setup (tech-gui.md §4.2), once the confirm dialog is accepted.
   // Open the progress panel immediately, then kick the backend flow; its progress/outcome arrive as `key-setup-*` events.
   // A synchronous reject (unknown host) closes the panel and surfaces the error.
@@ -897,68 +902,45 @@
   <!-- Database connections: the dashboard's second card kind. A db card is
        deliberately thinner than a host card — no metrics to show, the point is
        identify + open. The whole surface opens a SQL session; edit/delete ride
-       the same connection editor the SQL screen uses. All-tab only (`dbShown`)
-       — a server tab is that server's hosts and nothing else. -->
+       the same connection editor the SQL screen uses. Db cards scope by the
+       active tab the way host cards do (`dbShown`): a server tab shows the
+       connections it imported, Local the hand-added ones. Under group-by-tag
+       (`dbGroups`) a connection sits in its first tag's section — the same `g`
+       toggle that groups host cards. -->
   {#if dbShown.length > 0}
-    <section class="mt-6" aria-label={$t('dashboard.dbSection')}>
-      <h2 class="mb-3 flex items-center gap-2">
-        <Icon name="database" size={14} />
-        <span class="text-sm font-semibold">{$t('dashboard.dbSection')}</span>
-        <span class="text-xs tabular-nums text-faint">{dbShown.length}</span>
-        <span class="flex-1 border-t border-default"></span>
-      </h2>
-      <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(19rem,1fr))]">
-        {#each dbShown as connection (connection.id)}
-          <Surface class="flex flex-col gap-3 p-4">
-            <button
-              type="button"
-              class="flex min-w-0 items-start gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              title={$t('dashboard.dbCard.open', { name: connection.name })}
-              onclick={() => spawnSession('sql', connection.name)}
-            >
-              <span class="mt-0.5 shrink-0 text-muted">
-                <Icon name="database" size={18} />
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{connection.name}</span>
-                <span class="block truncate font-mono text-xs text-muted">
-                  {connection.username}@{displayHostname(connection.host, $streamerMode)}:{connection.port}
-                </span>
-              </span>
-              <Chip>{connection.kind === 'mySql' ? $t('sql.kindMySql') : $t('sql.kindPostgres')}</Chip>
-            </button>
-            {#if connection.defaultDb}
-              <p class="truncate font-mono text-xs text-faint" title={connection.defaultDb}>
-                {connection.defaultDb}
-              </p>
-            {/if}
-            <div class="flex items-center gap-1.5">
-              <button type="button" class={pill} onclick={() => spawnSession('sql', connection.name)}>
-                <Icon name="play" size={13} />
-                {$t('dashboard.dbCard.open', { name: connection.name })}
-              </button>
-              <span class="flex-1"></span>
-              <button
-                type="button"
-                class={iconBtn}
-                title={$t('sql.editConnection')}
-                onclick={() => (dialog = { kind: 'edit-db', connection })}
-              >
-                <Icon name="edit" size={14} />
-              </button>
-              <button
-                type="button"
-                class={iconBtn}
-                title={$t('sql.deleteConnection')}
-                onclick={() => (dialog = { kind: 'delete-db', connection })}
-              >
-                <Icon name="trash" size={14} />
-              </button>
-            </div>
-          </Surface>
-        {/each}
-      </div>
-    </section>
+    {#if dbGroups}
+      {#each dbGroups as group (group.tag ?? '')}
+        <section class="mt-6" aria-label={$t('dashboard.sectionAria', { tag: group.tag ?? $t('dashboard.untagged') })}>
+          <h2 class="mb-3 flex items-center gap-2">
+            <Icon name="database" size={14} />
+            <span class="text-sm font-semibold {group.tag === null ? 'italic text-muted' : ''}">
+              {group.tag ?? $t('dashboard.untagged')}
+            </span>
+            <span class="text-xs tabular-nums text-faint">{group.connections.length}</span>
+            <span class="flex-1 border-t border-default"></span>
+          </h2>
+          <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(19rem,1fr))]">
+            {#each group.connections as connection (connection.id)}
+              {@render dbCard(connection)}
+            {/each}
+          </div>
+        </section>
+      {/each}
+    {:else}
+      <section class="mt-6" aria-label={$t('dashboard.dbSection')}>
+        <h2 class="mb-3 flex items-center gap-2">
+          <Icon name="database" size={14} />
+          <span class="text-sm font-semibold">{$t('dashboard.dbSection')}</span>
+          <span class="text-xs tabular-nums text-faint">{dbShown.length}</span>
+          <span class="flex-1 border-t border-default"></span>
+        </h2>
+        <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(19rem,1fr))]">
+          {#each dbShown as connection (connection.id)}
+            {@render dbCard(connection)}
+          {/each}
+        </div>
+      </section>
+    {/if}
   {/if}
 
   <p id="dashboard-reorder-help" class="sr-only">
@@ -1231,6 +1213,58 @@
       {/if}
     </Surface>
   </div>
+{/snippet}
+
+<!-- The db card: identity + open, edit/delete — the same body whichever
+     section renders it (flat, or its tag's under group-by-tag). -->
+{#snippet dbCard(connection: SqlConnectionDto)}
+  <Surface class="flex flex-col gap-3 p-4">
+    <button
+      type="button"
+      class="flex min-w-0 items-start gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      title={$t('dashboard.dbCard.open', { name: connection.name })}
+      onclick={() => spawnSession('sql', connection.name)}
+    >
+      <span class="mt-0.5 shrink-0 text-muted">
+        <Icon name="database" size={18} />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block truncate font-medium">{connection.name}</span>
+        <span class="block truncate font-mono text-xs text-muted">
+          {connection.username}@{displayHostname(connection.host, $streamerMode)}:{connection.port}
+        </span>
+      </span>
+      <Chip>{connection.kind === 'mySql' ? $t('sql.kindMySql') : $t('sql.kindPostgres')}</Chip>
+    </button>
+    {#if connection.defaultDb}
+      <p class="truncate font-mono text-xs text-faint" title={connection.defaultDb}>
+        {connection.defaultDb}
+      </p>
+    {/if}
+    <div class="flex items-center gap-1.5">
+      <button type="button" class={pill} onclick={() => spawnSession('sql', connection.name)}>
+        <Icon name="play" size={13} />
+        {$t('dashboard.dbCard.open', { name: connection.name })}
+      </button>
+      <span class="flex-1"></span>
+      <button
+        type="button"
+        class={iconBtn}
+        title={$t('sql.editConnection')}
+        onclick={() => (dialog = { kind: 'edit-db', connection })}
+      >
+        <Icon name="edit" size={14} />
+      </button>
+      <button
+        type="button"
+        class={iconBtn}
+        title={$t('sql.deleteConnection')}
+        onclick={() => (dialog = { kind: 'delete-db', connection })}
+      >
+        <Icon name="trash" size={14} />
+      </button>
+    </div>
+  </Surface>
 {/snippet}
 
 {#if dialog?.kind === 'add'}

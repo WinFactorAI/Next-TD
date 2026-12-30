@@ -527,15 +527,15 @@ impl GuiState {
     /// ids every later SQL command. Ids are monotonic per app run — never
     /// reused within it, so a stale frontend call cannot hit a fresh handle.
     pub fn add_sql_handle(&self, handle: crate::db::DbHandle) -> u32 {
-        self.db
-            .lock()
-            .expect("db lock poisoned")
-            .insert(handle)
+        self.db.lock().expect("db lock poisoned").insert(handle)
     }
 
     /// The live SQL handle for `handle`, if that connection is still open. The
     /// returned `Arc`'s inner tokio mutex is what serialises statements.
-    pub fn sql_handle(&self, handle: u32) -> Option<std::sync::Arc<tokio::sync::Mutex<crate::db::DbHandle>>> {
+    pub fn sql_handle(
+        &self,
+        handle: u32,
+    ) -> Option<std::sync::Arc<tokio::sync::Mutex<crate::db::DbHandle>>> {
         self.db.lock().expect("db lock poisoned").get(handle)
     }
 
