@@ -11,9 +11,10 @@ use omnyssh_core::ssh::client::Host;
 use crate::commands::hosts::upsert;
 use crate::commands::sql::resolve_import;
 use crate::db;
+use crate::db::scripts::{load_scripts, save_scripts};
 use crate::dto::{
     ApiAssetBatchDto, ApiCommandBatchDto, ApiPingDto, HostInputDto, ImportSummaryDto, SnippetDto,
-    SqlConnectionInputDto,
+    SqlConnectionInputDto, SqlScriptDto,
 };
 use crate::error::CommandError;
 
@@ -104,15 +105,20 @@ pub async fn fetch_api_commands(
 /// connections are the third cargo: database-protocol assets (`mysql`/
 /// `postgresql`) land in `dbconns.toml` attributed to their server, upserted
 /// by name the way hosts are (a re-sync updates in place, and a blank
-/// password keeps the stored secret).
+/// password keeps the stored secret). SQL scripts are the fourth cargo:
+/// commands synced from a database-kind server (next-dbm) land in
+/// `sqlscripts.toml` — they are SQL for the query window, not shell for the
+/// SSH snippet runner, so the snippet cargo stays empty for those servers.
 #[tauri::command]
 #[specta::specta]
 pub async fn import_api_data(
     hosts: Vec<HostInputDto>,
     snippets: Vec<SnippetDto>,
     db_connections: Vec<SqlConnectionInputDto>,
+    sql_scripts: Vec<SqlScriptDto>,
 ) -> Result<ImportSummaryDto, CommandError> {
-    if hosts.is_empty() && snippets.is_empty() && db_connections.is_empty() {
+    if hosts.is_empty() && snippets.is_empty() && db_connections.is_empty() && sql_scripts.is_empty()
+    {
         return Err(CommandError {
             message: "nothing to import".to_owned(),
         });
@@ -169,6 +175,24 @@ pub async fn import_api_data(
                 }
             }
             db::save_connections(&conns).map_err(error)?;
+        }
+
+        if !sql_scripts.is_empty() {
+            let mut list = load_scripts().map_err(error)?;
+            for dto in sql_scripts {
+                let script = db::scripts::SqlScript::from(dto);
+                match list.iter().position(|s| s.name == script.name) {
+                    Some(i) => {
+                        list[i] = script;
+                        summary.scripts_updated += 1;
+                    }
+                    None => {
+                        list.push(script);
+                        summary.scripts_added += 1;
+                    }
+                }
+            }
+            save_scripts(&list).map_err(error)?;
         }
 
         Ok(summary)
@@ -272,6 +296,12 @@ password = "kept-secret"
             params: None,
             origin: None,
         };
+        // A db-server command cargo: SQL text, attributed to its server.
+        let sql_script = SqlScriptDto {
+            name: "清理订单表".to_owned(),
+            content: "TRUNCATE TABLE orders;".to_owned(),
+            origin: Some("srv1".to_owned()),
+        };
 
         let db_update = SqlConnectionInputDto {
             id: None,
@@ -299,19 +329,48 @@ password = "kept-secret"
             tags: vec![],
         };
 
-        let summary = import_api_data(vec![host], vec![snippet], vec![db_update, db_new])
-            .await
-            .expect("import must succeed against a parseable hosts.toml");
+        let summary =
+            import_api_data(vec![host], vec![snippet], vec![db_update, db_new], vec![sql_script])
+                .await
+                .expect("import must succeed against a parseable hosts.toml");
         assert_eq!(summary.hosts_added, 1);
         assert_eq!(summary.hosts_updated, 0);
         assert_eq!(summary.snippets_added, 1);
         assert_eq!(summary.dbs_added, 1);
         assert_eq!(summary.dbs_updated, 1);
+        assert_eq!(summary.scripts_added, 1);
+        assert_eq!(summary.scripts_updated, 0);
 
         let hosts = load_hosts().unwrap();
         assert_eq!(hosts.len(), 3, "the two existing hosts survive");
         assert!(hosts.iter().any(|h| h.name == "R740DX-VM-ESXI"));
         assert!(load_snippets().unwrap().iter().any(|s| s.name == "11"));
+        // The db-server command landed in the script library, and nowhere near
+        // the SSH snippet runner's file.
+        let scripts = load_scripts().unwrap();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].name, "清理订单表");
+        assert_eq!(scripts[0].content, "TRUNCATE TABLE orders;");
+        assert_eq!(scripts[0].origin.as_deref(), Some("srv1"));
+        assert!(!load_snippets().unwrap().iter().any(|s| s.name == "清理订单表"));
+
+        // A re-sync with the same name updates in place (upsert semantics),
+        // and stays out of the other three cargos.
+        let changed = SqlScriptDto {
+            name: "清理订单表".to_owned(),
+            content: "TRUNCATE TABLE orders_archive;".to_owned(),
+            origin: Some("srv1".to_owned()),
+        };
+        let resummary = import_api_data(vec![], vec![], vec![], vec![changed])
+            .await
+            .expect("script-only re-import must succeed");
+        assert_eq!(resummary.scripts_added, 0);
+        assert_eq!(resummary.scripts_updated, 1);
+        let scripts = load_scripts().unwrap();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].content, "TRUNCATE TABLE orders_archive;");
+        assert_eq!(load_hosts().unwrap().len(), 3, "no host touched");
+        assert_eq!(load_snippets().unwrap().len(), 1, "no snippet touched");
 
         let conns = db::load_connections().unwrap();
         assert_eq!(conns.len(), 2);

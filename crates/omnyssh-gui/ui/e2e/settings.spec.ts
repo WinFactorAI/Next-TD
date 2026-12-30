@@ -296,11 +296,14 @@ test.describe('on macOS', () => {
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByRole('switch', { name: 'Start at login' })).toHaveAttribute('aria-checked', 'true');
 
-    // A flip asks the OS; a refusal reverts the switch and says why.
-    await page.evaluate(() => {
-      localStorage.setItem('e2e-autostart', 'off');
-      localStorage.setItem('e2e-autostart-refuse', '1');
-    });
+    // A flip asks the OS; a refusal reverts the switch and says why. The
+    // refusal rides the enable ask, so the switch must read off first: back to
+    // off in the registry, reload, then arm the refusal and flip it on.
+    await page.evaluate(() => localStorage.setItem('e2e-autostart', 'off'));
+    await page.reload();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('switch', { name: 'Start at login' })).toHaveAttribute('aria-checked', 'false');
+    await page.evaluate(() => localStorage.setItem('e2e-autostart-refuse', '1'));
     await page.getByRole('switch', { name: 'Start at login' }).click();
     await expect(page.getByText('The OS refused: not allowed by the OS')).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Start at login' })).toHaveAttribute('aria-checked', 'false');

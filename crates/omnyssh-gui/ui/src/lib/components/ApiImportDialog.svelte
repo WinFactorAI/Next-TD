@@ -11,8 +11,9 @@
   import { hosts } from '$lib/stores/hosts';
   import { snippets } from '$lib/stores/snippets';
   import { sqlConnections } from '$lib/stores/sqlClient';
+  import { refreshSqlScripts } from '$lib/stores/sqlScripts';
   import { lastError } from '$lib/stores/notifications';
-  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets, saveSyncedKey, sqlListConnections } from '$lib/ipc/commands';
+  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets, saveSyncedKey, sqlListConnections, sqlListScripts } from '$lib/ipc/commands';
   import {
     assetToHostInput,
     assetToSqlConnection,
@@ -20,6 +21,7 @@
     buildAssetRows,
     buildCommandRows,
     commandToSnippet,
+    commandToSqlScript,
     filterRows,
     type AssetRow,
     type CommandRow
@@ -47,16 +49,20 @@
   let importError = $state<string | null>(null);
 
   // Load once on open. Existing items default to unpicked: overwriting a local
-  // host or snippet is the explicit opt-in, not the bulk default.
+  // host, snippet or script is the explicit opt-in, not the bulk default.
   void (async () => {
     try {
       // Local snippets are read fresh: unlike hosts (booted via `hosts-loaded`),
       // the store stays empty until the Snippets screen is visited, which would
-      // misflag every local command as new and pick it for import.
-      const [assets, commands, localSnippets] = await Promise.all([
+      // misflag every local command as new and pick it for import. A db-kind
+      // server's commands import as SQL scripts, so their exists state resolves
+      // against the script library instead — same reason, fresh read.
+      const [assets, commands, localNames] = await Promise.all([
         fetchApiAssets(server.url, server.token, server.secretKey),
         fetchApiCommands(server.url, server.token),
-        listSnippets().catch(() => $snippets)
+        server.kind === 'db'
+          ? sqlListScripts().then((scripts) => scripts.map((s) => s.name)).catch(() => $snippets.map((s) => s.name))
+          : listSnippets().then((snippets) => snippets.map((s) => s.name)).catch(() => $snippets.map((s) => s.name))
       ]);
       assetRows = buildAssetRows(
         assets.items,
@@ -68,7 +74,7 @@
       );
       commandRows = buildCommandRows(
         commands.items,
-        new Set(localSnippets.map((s) => s.name))
+        new Set(localNames)
       );
       pickedAssets = new Set(assetRows.filter((r) => r.importable && r.state === 'new').map((r) => r.key));
       pickedCommands = new Set(commandRows.filter((r) => r.state === 'new').map((r) => r.key));
@@ -135,16 +141,24 @@
         .filter((r) => !r.dbKind)
         .map((r) => assetToHostInput(r, server.id, keyPaths));
       const dbInputs = picked.filter((r) => r.dbKind).map((r) => assetToSqlConnection(r, server.id));
-      const snippetInputs = commandRows
-        .filter((r) => pickedCommands.has(r.key))
-        .map((r) => commandToSnippet(r, server.id));
-      const summary = await importApiData(hostInputs, snippetInputs, dbInputs);
-      // Hosts arrive via the `hosts-loaded` event of reload_hosts; snippets
-      // and connections refresh from their own list commands — the same paths
-      // every mutation uses.
+      // A db-kind server's commands are SQL for the query window — they ride
+      // the script cargo, and the SSH snippet cargo stays empty for it. An
+      // ssh-kind server keeps the snippet cargo (shell for the snippet runner).
+      const pickedCommandRows = commandRows.filter((r) => pickedCommands.has(r.key));
+      const snippetInputs = server.kind === 'db'
+        ? []
+        : pickedCommandRows.map((r) => commandToSnippet(r, server.id));
+      const scriptInputs = server.kind === 'db'
+        ? pickedCommandRows.map((r) => commandToSqlScript(r, server.id))
+        : [];
+      const summary = await importApiData(hostInputs, snippetInputs, dbInputs, scriptInputs);
+      // Hosts arrive via the `hosts-loaded` event of reload_hosts; snippets,
+      // connections and scripts refresh from their own list commands — the same
+      // paths every mutation uses.
       await reloadHosts().catch(() => {});
       await listSnippets().then(snippets.set).catch(() => {});
       await sqlListConnections().then(sqlConnections.set).catch(() => {});
+      await refreshSqlScripts().catch(() => {});
       load = { kind: 'done', summary };
     } catch (e) {
       importError = e instanceof Error ? e.message : String(e);
@@ -190,6 +204,12 @@
           {' · '}{$t('apiSync.done.dbs', {
             added: load.summary.dbsAdded ?? 0,
             updated: load.summary.dbsUpdated ?? 0
+          })}
+        {/if}
+        {#if (load.summary.scriptsAdded ?? 0) + (load.summary.scriptsUpdated ?? 0) > 0}
+          {' · '}{$t('apiSync.done.scripts', {
+            added: load.summary.scriptsAdded ?? 0,
+            updated: load.summary.scriptsUpdated ?? 0
           })}
         {/if}
       </p>
@@ -258,6 +278,11 @@
             <section class="space-y-1">
               <h3 class="px-3 pb-1 text-[11px] font-medium uppercase tracking-[0.18em] text-faint">
                 {$t('apiSync.commands')} ({shownCommands.length})
+                {#if server.kind === 'db'}
+                  <!-- A db-kind server's commands import as SQL scripts for the
+                       query window, not SSH snippets. -->
+                  <span class="ml-1 normal-case tracking-normal">→ {$t('apiSync.asSqlScripts')}</span>
+                {/if}
               </h3>
               {#each shownCommands as row (row.key)}
                 <button type="button" role="checkbox" aria-checked={pickedCommands.has(row.key)}

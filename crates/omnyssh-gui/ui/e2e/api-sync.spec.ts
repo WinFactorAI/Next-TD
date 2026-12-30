@@ -263,7 +263,10 @@ test('an API server can be added and its token tested', async ({ page }) => {
       token: 'ntpat_test',
       defaultUser: 'root',
       // The encryption key field exists but was left empty (encryption off).
-      secretKey: ''
+      secretKey: '',
+      // The add form offers no kind choice yet: a server saved through it is
+      // the default SSH kind.
+      kind: 'ssh'
     }
   ]);
 });

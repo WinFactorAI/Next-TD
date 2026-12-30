@@ -53,6 +53,7 @@ export default <Record<keyof typeof en, string>>{
   'settings.terminal.hint': '对所有已打开终端即时生效并跨重启保留。任意终端内 ⌘+/⌘− 缩放（Windows/Linux 为 Ctrl），⌘0 重置。',
   'dashboard.addDb': '添加数据库',
   'dashboard.dbSection': '数据库',
+  'dashboard.dbSectionAria': '{tag} 数据库',
   'dashboard.dbCard.open': '打开 SQL 窗口',
   'settings.sqlEditor': 'SQL 编辑器',
   'settings.sqlEditor.font': '字体',
@@ -72,6 +73,11 @@ export default <Record<keyof typeof en, string>>{
   'settings.window.autostart.refused': '系统拒绝：{reason}',
   'settings.apiServers.defaultUser': '默认登录用户',
   'settings.apiServers.defaultUser.hint': '用于导入时未自带用户名的资产。',
+  'settings.apiServers.kind': '服务器类型',
+  'settings.apiServers.kind.ssh': 'SSH 服务器',
+  'settings.apiServers.kind.db': '数据库服务器',
+  'settings.apiServers.kind.hint':
+    '决定同步指令的导入去向：SSH 服务器的指令导入为终端代码片段，数据库服务器的指令导入为 SQL 脚本（查询窗口可用）。',
   'settings.apiServers.formRequired': '名称、地址和令牌均为必填。',
   'settings.apiServers.formUrl': '地址必须以 http:// 或 https:// 开头。',
   'settings.apiServers.test': '测试',
@@ -533,7 +539,9 @@ export default <Record<keyof typeof en, string>>{
   'apiSync.done.title': '导入完成',
   'apiSync.done.summary': '新增主机 {hostsAdded} 台、更新 {hostsUpdated} 台 · 新增代码片段 {snippetsAdded} 条、更新 {snippetsUpdated} 条',
   'apiSync.done.dbs': '新增数据库连接 {added} 个、更新 {updated} 个',
+  'apiSync.done.scripts': '新增 SQL 脚本 {added} 条、更新 {updated} 条',
   'apiSync.done.failed': '同步失败：{list}',
+  'apiSync.asSqlScripts': '导入为 SQL 脚本（查询窗口）',
 
   // ---- 右键菜单 ----
   // ---- 终端 ----
@@ -676,6 +684,10 @@ export default <Record<keyof typeof en, string>>{
   'sql.history': '历史',
   'sql.historyEmpty': '还没有执行记录',
   'sql.clearHistory': '清空历史',
+  'sql.scripts': '脚本',
+  'sql.scriptsEmpty': '暂无脚本——同步一台数据库服务器，把它的指令导入为 SQL 脚本',
+  'sql.scriptsDelete': '删除该脚本',
+  'sql.scriptsDeleteConfirm': '删除？',
   'sql.resultTab': '结果 {n}',
   'sql.rows_one': '{count} 行',
   'sql.rows_other': '{count} 行',

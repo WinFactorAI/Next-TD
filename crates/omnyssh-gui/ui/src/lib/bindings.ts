@@ -566,11 +566,14 @@ async fetchApiCommands(url: string, token: string, nameFilter: string | null) : 
  * connections are the third cargo: database-protocol assets (`mysql`/
  * `postgresql`) land in `dbconns.toml` attributed to their server, upserted
  * by name the way hosts are (a re-sync updates in place, and a blank
- * password keeps the stored secret).
+ * password keeps the stored secret). SQL scripts are the fourth cargo:
+ * commands synced from a database-kind server (next-dbm) land in
+ * `sqlscripts.toml` — they are SQL for the query window, not shell for the
+ * SSH snippet runner, so the snippet cargo stays empty for those servers.
  */
-async importApiData(hosts: HostInputDto[], snippets: SnippetDto[], dbConnections: SqlConnectionInputDto[]) : Promise<Result<ImportSummaryDto, CommandError>> {
+async importApiData(hosts: HostInputDto[], snippets: SnippetDto[], dbConnections: SqlConnectionInputDto[], sqlScripts: SqlScriptDto[]) : Promise<Result<ImportSummaryDto, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("import_api_data", { hosts, snippets, dbConnections }) };
+    return { status: "ok", data: await TAURI_INVOKE("import_api_data", { hosts, snippets, dbConnections, sqlScripts }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -755,6 +758,42 @@ async sqlExecute(handle: number, sql: string) : Promise<Result<SqlResultDto, Com
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * List saved scripts from `sqlscripts.toml`.
+ */
+async sqlListScripts() : Promise<Result<SqlScriptDto[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_list_scripts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Upsert a script by name and persist the whole list. A new name appends; an
+ * existing name is replaced in place. A rename is a frontend delete-old +
+ * save-new, since the contract keys scripts on `name` (the snippet twin).
+ */
+async sqlSaveScript(script: SqlScriptDto) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_save_script", { script }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete the script named `name` and persist. A missing name is a no-op
+ * success — the desired end state (absent) already holds.
+ */
+async sqlDeleteScript(name: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_delete_script", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -929,7 +968,13 @@ export type ImportSummaryDto = { hostsAdded: number; hostsUpdated: number; snipp
  * `postgresql`): the asset sync's third cargo, upserted by name the way
  * hosts are.
  */
-dbsAdded: number; dbsUpdated: number }
+dbsAdded: number; dbsUpdated: number; 
+/**
+ * SQL scripts imported from a database-kind server's commands
+ * (`/api/v1/my-commands`): the db-server twin of the snippet cargo,
+ * upserted by name into `sqlscripts.toml` the way snippets are.
+ */
+scriptsAdded: number; scriptsUpdated: number }
 /**
  * A private key is encrypted and no passphrase is cached yet. Frontends prompt
  * once per key path; the passphrase never crosses back out of the backend.
@@ -1124,6 +1169,19 @@ export type SqlKindDto = "mySql" | "postgres"
  * marks that the row cap stopped collection early.
  */
 export type SqlResultDto = { columns: string[]; rows: ((string | null)[])[]; rowsAffected?: number | null; durationMs: number; truncated: boolean }
+/**
+ * A saved SQL script as the frontend sees it. The db-side twin of `SnippetDto`:
+ * commands synced from a database-kind API server (next-dbm) import into
+ * `sqlscripts.toml` — their `content` is SQL for the query window's draft, not
+ * shell for the SSH snippet runner. Crosses the boundary both ways — outbound
+ * for `sql_list_scripts`, inbound for `sql_save_script` and the import's
+ * script cargo — so it derives `Deserialize` too.
+ */
+export type SqlScriptDto = { name: string; content: string; 
+/**
+ * The API server entry id this script was imported from, when it was.
+ */
+origin?: string | null }
 /**
  * One table/view under a database (MySQL) or schema (PostgreSQL).
  */

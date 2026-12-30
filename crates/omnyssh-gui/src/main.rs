@@ -36,6 +36,7 @@ use commands::sql::{
     sql_list_connections, sql_list_databases, sql_list_tables, sql_save_connection,
     sql_test_connection, sql_use_database,
 };
+use commands::sql_scripts::{sql_delete_script, sql_list_scripts, sql_save_script};
 use commands::terminal::{
     terminal_close, terminal_open, terminal_paste, terminal_resize, terminal_write,
 };
@@ -168,7 +169,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sql_use_database,
             sql_list_tables,
             sql_list_columns,
-            sql_execute
+            sql_execute,
+            sql_list_scripts,
+            sql_save_script,
+            sql_delete_script
         ])
         .events(collect_events![
             events::HostsLoaded,

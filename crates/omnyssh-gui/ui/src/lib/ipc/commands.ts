@@ -17,6 +17,7 @@ import type {
   SqlConnectionDto,
   SqlConnectionInputDto,
   SqlResultDto,
+  SqlScriptDto,
   SqlTableDto,
   TerminalBytes,
   TraySupportDto,
@@ -396,14 +397,16 @@ export async function fetchApiCommands(
   return res.data;
 }
 
-/** Write the picked items as local hosts/snippets/db connections (upsert by
- *  name; db connections come from database-protocol assets). */
+/** Write the picked items as local hosts/snippets/db connections/SQL scripts
+ *  (upsert by name; db connections come from database-protocol assets, SQL
+ *  scripts from a db-kind server's commands). */
 export async function importApiData(
   hosts: HostInputDto[],
   snippets: SnippetDto[],
-  dbConnections: SqlConnectionInputDto[] = []
+  dbConnections: SqlConnectionInputDto[] = [],
+  sqlScripts: SqlScriptDto[] = []
 ): Promise<ImportSummaryDto> {
-  const res = await commands.importApiData(hosts, snippets, dbConnections);
+  const res = await commands.importApiData(hosts, snippets, dbConnections, sqlScripts);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
 }
@@ -488,4 +491,24 @@ export async function sqlExecute(handle: number, sql: string): Promise<SqlResult
   const res = await commands.sqlExecute(handle, sql);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
+}
+
+/** Read the saved SQL scripts from `sqlscripts.toml` (the query window's
+ *  library — commands synced from a db-kind API server land here). */
+export async function sqlListScripts(): Promise<SqlScriptDto[]> {
+  const res = await commands.sqlListScripts();
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data ?? [];
+}
+
+/** Upsert one SQL script by name and persist the whole library. */
+export async function sqlSaveScript(script: SqlScriptDto): Promise<void> {
+  const res = await commands.sqlSaveScript(script);
+  if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Delete the SQL script named `name` and persist. */
+export async function sqlDeleteScript(name: string): Promise<void> {
+  const res = await commands.sqlDeleteScript(name);
+  if (res.status === 'error') throw new Error(res.error.message);
 }

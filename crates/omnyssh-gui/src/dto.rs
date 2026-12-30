@@ -274,6 +274,22 @@ pub struct SnippetDto {
     pub origin: Option<String>,
 }
 
+/// A saved SQL script as the frontend sees it. The db-side twin of `SnippetDto`:
+/// commands synced from a database-kind API server (next-dbm) import into
+/// `sqlscripts.toml` — their `content` is SQL for the query window's draft, not
+/// shell for the SSH snippet runner. Crosses the boundary both ways — outbound
+/// for `sql_list_scripts`, inbound for `sql_save_script` and the import's
+/// script cargo — so it derives `Deserialize` too.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlScriptDto {
+    pub name: String,
+    pub content: String,
+    /// The API server entry id this script was imported from, when it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
 /// A file or directory in an SFTP panel listing (tech-gui.md §4.1). Maps from the
 /// core `FileEntry`; `path` is the absolute path the frontend marks entries by.
 /// `modified` is Unix seconds, `null` when unknown.
@@ -627,6 +643,26 @@ impl From<SnippetDto> for Snippet {
     }
 }
 
+impl From<&crate::db::scripts::SqlScript> for SqlScriptDto {
+    fn from(script: &crate::db::scripts::SqlScript) -> Self {
+        Self {
+            name: script.name.clone(),
+            content: script.content.clone(),
+            origin: script.origin.clone(),
+        }
+    }
+}
+
+impl From<SqlScriptDto> for crate::db::scripts::SqlScript {
+    fn from(dto: SqlScriptDto) -> Self {
+        Self {
+            name: dto.name,
+            content: dto.content,
+            origin: dto.origin,
+        }
+    }
+}
+
 impl From<&FileEntry> for FileEntryDto {
     fn from(entry: &FileEntry) -> Self {
         Self {
@@ -769,6 +805,11 @@ pub struct ImportSummaryDto {
     /// hosts are.
     pub dbs_added: u32,
     pub dbs_updated: u32,
+    /// SQL scripts imported from a database-kind server's commands
+    /// (`/api/v1/my-commands`): the db-server twin of the snippet cargo,
+    /// upserted by name into `sqlscripts.toml` the way snippets are.
+    pub scripts_added: u32,
+    pub scripts_updated: u32,
 }
 
 impl From<omnyssh_core::assets_api::ApiPing> for ApiPingDto {

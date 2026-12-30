@@ -12,6 +12,7 @@
 
 pub mod mysql;
 pub mod postgres;
+pub mod scripts;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

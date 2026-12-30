@@ -10,6 +10,7 @@ pub mod keysetup;
 pub mod sftp;
 pub mod snippets;
 pub mod sql;
+pub mod sql_scripts;
 pub mod terminal;
 pub mod tray;
 pub mod tunnels;

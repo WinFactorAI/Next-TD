@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
-import type { ConnectionStatusDto, HostDto, MetricsDto } from '$lib/bindings';
+import type { ConnectionStatusDto, HostDto, MetricsDto, SqlConnectionDto } from '$lib/bindings';
 import type { HostServices } from '$lib/stores/services';
 import { LOCAL_TAB } from '$lib/stores/serverTabs';
 import {
@@ -9,6 +9,7 @@ import {
   filterHosts,
   filterByServer,
   groupByTag,
+  groupConnectionsByTag,
   moveCard,
   orderKeys,
   sortCards,
@@ -21,6 +22,10 @@ import {
 
 function host(name = 'web-1'): HostDto {
   return { name, hostname: '10.0.0.1', user: 'root', port: 22, tags: [], source: 'manual', hasKey: false, monitoring: 'ssh', localForwards: [], tunnelAutostart: false, forwardAgent: false };
+}
+
+function connection(name: string, tags: string[]): SqlConnectionDto {
+  return { id: name.length, name, kind: 'mySql', host: '10.0.0.5', port: 3306, username: 'root', tags };
 }
 
 function tcpHost(name = 'fw-1'): HostDto {
@@ -263,6 +268,30 @@ describe('group-by-tag — mirrors the TUI dashboard', () => {
 
   it('returns no sections for no cards', () => {
     expect(groupByTag([])).toEqual([]);
+  });
+});
+
+describe('groupConnectionsByTag — the db-card twin', () => {
+  const names = (cs: SqlConnectionDto[]) => cs.map((c) => c.name);
+  const sections = (connections: SqlConnectionDto[]) =>
+    groupConnectionsByTag(connections).map((g) => [g.tag, names(g.connections)]);
+
+  it('groups like host cards: first non-blank tag, Untagged last', () => {
+    const connections = [
+      connection('shop', ['prod']),
+      connection('lab', []),
+      connection('cache', [' prod ']),
+      connection('dev', ['dev'])
+    ];
+    expect(sections(connections)).toEqual([
+      ['dev', ['dev']],
+      ['prod', ['shop', 'cache']],
+      [null, ['lab']]
+    ]);
+  });
+
+  it('returns no sections for no connections', () => {
+    expect(groupConnectionsByTag([])).toEqual([]);
   });
 });
 

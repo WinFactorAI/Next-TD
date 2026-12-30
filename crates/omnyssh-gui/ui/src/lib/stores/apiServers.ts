@@ -6,6 +6,12 @@ import { get, writable } from 'svelte/store';
 // localStorage mirror). The token is stored in the clear — the user-facing
 // trade-off documented in the CHANGELOG — and only ever leaves toward the
 // backend commands, which pass it to the server verbatim.
+
+/** What the server serves, which routes its synced commands: an SSH bastion's
+ *  commands are shell for the snippet runner; a DB manager's (next-dbm) are
+ *  SQL for the query window, landing in `sqlscripts.toml` instead. */
+export type ApiServerKind = 'ssh' | 'db';
+
 export interface ApiServerEntry {
   /** Stable id, so renaming a server or editing its URL keeps test state keyed. */
   id: string;
@@ -18,6 +24,9 @@ export interface ApiServerEntry {
    *  Stored in the clear beside the token — the same documented trade-off —
    *  and never sent in any request or response. */
   secretKey: string;
+  /** What the server serves. Missing (pre-kind entries) reads as `'ssh'`, so
+   *  an existing next-terminal setup keeps its snippet routing untouched. */
+  kind: ApiServerKind;
 }
 
 const LOCAL_KEY = 'omnyssh-api-servers';
@@ -40,7 +49,8 @@ export function readEntries(value: unknown): ApiServerEntry[] {
         url: v.url,
         token: v.token,
         defaultUser: typeof v.defaultUser === 'string' ? v.defaultUser : '',
-        secretKey: typeof v.secretKey === 'string' ? v.secretKey : ''
+        secretKey: typeof v.secretKey === 'string' ? v.secretKey : '',
+        kind: v.kind === 'db' ? 'db' : 'ssh'
       }
     ];
   });

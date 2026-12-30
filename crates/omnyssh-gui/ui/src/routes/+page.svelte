@@ -7,6 +7,7 @@
   import { listHosts, sqlListConnections } from '$lib/ipc/commands';
   import { hosts } from '$lib/stores/hosts';
   import { sqlConnections } from '$lib/stores/sqlClient';
+  import { refreshSqlScripts } from '$lib/stores/sqlScripts';
   import { lastError } from '$lib/stores/notifications';
   import { activeEntity } from '$lib/stores/activeEntity';
   import { sessions } from '$lib/stores/sessions';
@@ -36,6 +37,9 @@
       // Backend-side or file error; the surfaces show an empty list and the
       // dashboard's add-db flow can still surface a real error on save.
     }
+    // The synced SQL script library feeds the query window's Scripts dropdown;
+    // same non-blocking shape as the connections load.
+    void refreshSqlScripts().catch(() => {});
   });
 
   const activeSessionId = $derived($activeEntity.kind === 'session' ? $activeEntity.id : null);

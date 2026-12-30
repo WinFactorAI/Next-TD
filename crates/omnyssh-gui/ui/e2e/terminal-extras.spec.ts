@@ -288,14 +288,15 @@ test('a terminal can override the global look for itself only', async ({ page })
 
   // The tuning is remembered per host: set it again (the reset above emptied
   // it), then a reload (app restart, same world) reopens the terminal with
-  // its override already applied.
+  // its override already applied. Session restore reopens the tab on its
+  // own — no dashboard spawn step in between.
   await tune.click();
   await popover.getByRole('combobox', { name: 'Terminal colors' }).selectOption('nord');
   await popover.getByRole('combobox', { name: 'Font' }).selectOption('Hack');
   await page.locator('.xterm').click();
   await page.reload();
   await expect(page.getByText('1 host', { exact: true })).toBeVisible();
-  await page.getByTitle('sh on web-1').click();
+  await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toBeVisible();
   await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
   const tune2 = page.getByRole('button', { name: 'Terminal appearance for this tab' });
   await expect(tune2.locator('.bg-accent')).toBeVisible();

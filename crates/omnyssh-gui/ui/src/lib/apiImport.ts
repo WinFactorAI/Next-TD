@@ -10,7 +10,8 @@ import type {
   HostInputDto,
   SnippetDto,
   SqlConnectionInputDto,
-  SqlKindDto
+  SqlKindDto,
+  SqlScriptDto
 } from '$lib/bindings';
 
 /** Whether an asset can become an SSH host here. Only ssh is importable. */
@@ -190,6 +191,19 @@ export function commandToSnippet(row: CommandRow, apiServer?: string): SnippetDt
   };
 }
 
+/** The SQL script payload a picked db-server command row imports as,
+ *  attributed to its API server entry `apiServer`. The db-server twin of
+ *  {@link commandToSnippet}: the content lands in `sqlscripts.toml` for the
+ *  query window's Scripts dropdown — never in the SSH snippet runner's file,
+ *  because a database server's commands are SQL, not shell. */
+export function commandToSqlScript(row: CommandRow, apiServer?: string): SqlScriptDto {
+  return {
+    name: row.command.name,
+    content: row.command.content,
+    origin: apiServer
+  };
+}
+
 /** One-click full-sync payloads (dashboard sync button): every SSH asset
  *  becomes an upsert — existing names update in place (the dialog's opt-in
  *  default is deliberately skipped here), new ones keep the `#2` batch dedup.
@@ -250,6 +264,15 @@ export function buildSyncDbInputs(
 export function syncSnippets(commands: ApiCommandDto[], apiServer?: string): SnippetDto[] {
   return commands.map((command, i) =>
     commandToSnippet({ key: `${command.name}\u0000${i}`, command, state: 'new' }, apiServer)
+  );
+}
+
+/** The db-server counterpart of {@link syncSnippets}: every command upserts
+ *  into `sqlscripts.toml` by name — the sync's script cargo for database-kind
+ *  servers, which the snippet cargo stays empty for. */
+export function syncSqlScripts(commands: ApiCommandDto[], apiServer?: string): SqlScriptDto[] {
+  return commands.map((command, i) =>
+    commandToSqlScript({ key: `${command.name}\u0000${i}`, command, state: 'new' }, apiServer)
   );
 }
 

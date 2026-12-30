@@ -8,13 +8,15 @@ import {
   buildSyncDbInputs,
   buildSyncInputs,
   commandToSnippet,
+  commandToSqlScript,
   dbKindFromProtocol,
   filterRows,
   hostDisplayName,
   isSshAsset,
   materializeKeys,
   resolveUser,
-  syncSnippets
+  syncSnippets,
+  syncSqlScripts
 } from './apiImport';
 
 const asset = (partial: Partial<ApiAssetDto>): ApiAssetDto => ({
@@ -229,6 +231,15 @@ describe('command mapping', () => {
       params: undefined
     });
   });
+
+  it('the db-server payload is a script with the SQL verbatim, attributed to its server', () => {
+    const [row] = buildCommandRows([command('清理订单表', 'TRUNCATE TABLE orders;')], new Set());
+    expect(commandToSqlScript(row, 'srv1')).toEqual({
+      name: '清理订单表',
+      content: 'TRUNCATE TABLE orders;',
+      origin: 'srv1'
+    });
+  });
 });
 
 describe('filterRows', () => {
@@ -300,5 +311,14 @@ describe('full-sync payloads (dashboard sync button)', () => {
       'root'
     );
     expect(inputs.map((h) => h.name)).toEqual(['web']);
+  });
+
+  it('a db server syncs every command as a by-name script cargo', () => {
+    // The db-server twin of the snippet sync: SQL text, attributed, nothing
+    // global-scope or host-scoped riding along.
+    expect(syncSqlScripts([command('查表', 'SELECT 1'), command('清理', 'TRUNCATE t')], 'srv1')).toEqual([
+      { name: '查表', content: 'SELECT 1', origin: 'srv1' },
+      { name: '清理', content: 'TRUNCATE t', origin: 'srv1' }
+    ]);
   });
 });

@@ -22,10 +22,12 @@ describe('apiServers store', () => {
 
   it('adds an entry: store, mirror, and canonical write', async () => {
     const servers = await fresh();
-    const id = servers.add({ name: 'Ops', url: 'http://localhost:8088', token: 'ntpat_x', defaultUser: 'deploy', secretKey: '' });
+    const id = servers.add({ name: 'Ops', url: 'http://localhost:8088', token: 'ntpat_x', defaultUser: 'deploy', secretKey: '', kind: 'db' });
     expect(id).toBeTruthy();
     expect(get(servers)).toHaveLength(1);
     expect(get(servers)[0].name).toBe('Ops');
+    // The kind routes synced commands (db → SQL scripts); it must ride along.
+    expect(get(servers)[0].kind).toBe('db');
     expect(localStorage.getItem('omnyssh-api-servers')).toContain('ntpat_x');
     await vi.waitFor(() => {
       expect(backend.set).toHaveBeenCalledWith('apiServers', get(servers));
@@ -35,28 +37,29 @@ describe('apiServers store', () => {
 
   it('updates one entry by id, leaving others untouched', async () => {
     const servers = await fresh();
-    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '' });
-    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '' });
-    servers.update(a, { name: 'A2', url: 'http://a2', token: 't1b', defaultUser: 'root', secretKey: '' });
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '', kind: 'ssh' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '', kind: 'ssh' });
+    servers.update(a, { name: 'A2', url: 'http://a2', token: 't1b', defaultUser: 'root', secretKey: '', kind: 'db' });
     const list = get(servers);
     expect(list.map((s) => s.name)).toEqual(['A2', 'B']);
     expect(list[0].id).toBe(a);
     expect(list[0].token).toBe('t1b');
+    expect(list[0].kind).toBe('db');
   });
 
   it('removes one entry by id', async () => {
     const servers = await fresh();
-    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '' });
-    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '' });
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't1', defaultUser: '', secretKey: '', kind: 'ssh' });
+    servers.add({ name: 'B', url: 'http://b', token: 't2', defaultUser: '', secretKey: '', kind: 'ssh' });
     servers.remove(a);
     expect(get(servers).map((s) => s.name)).toEqual(['B']);
   });
 
   it('moves one entry to a new index and persists the order', async () => {
     const servers = await fresh();
-    const a = servers.add({ name: 'A', url: 'http://a', token: 't', defaultUser: '', secretKey: '' });
-    const b = servers.add({ name: 'B', url: 'http://b', token: 't', defaultUser: '', secretKey: '' });
-    servers.add({ name: 'C', url: 'http://c', token: 't', defaultUser: '', secretKey: '' });
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' });
+    const b = servers.add({ name: 'B', url: 'http://b', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' });
+    servers.add({ name: 'C', url: 'http://c', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' });
 
     servers.move(a, 2);
     expect(get(servers).map((s) => s.name)).toEqual(['B', 'C', 'A']);
@@ -91,7 +94,7 @@ describe('apiServers store', () => {
     expect(get(servers)[0].name).toBe('Canonical');
 
     backend.get.mockResolvedValue([{ id: 'z', name: 'Stale', url: 'http://o', token: 't', defaultUser: '' }]);
-    servers.add({ name: 'Fresh', url: 'http://f', token: 't', defaultUser: '', secretKey: '' });
+    servers.add({ name: 'Fresh', url: 'http://f', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' });
     await servers.hydrate();
     expect(get(servers).some((s) => s.name === 'Stale')).toBe(false);
   });
@@ -102,9 +105,19 @@ describe('apiServers store', () => {
       readEntries([
         { id: 1, name: 'no' },
         { id: 'a', name: 'ok', url: 'http://a', token: 't' },
+        // A pre-kind entry defaults to 'ssh', so existing next-terminal
+        // setups keep their snippet routing; an explicit kind survives.
+        { id: 'legacy', name: 'pre-kind', url: 'http://l', token: 't' },
+        { id: 'db1', name: 'next-dbm', url: 'http://d', token: 't', kind: 'db' },
+        { id: 'bad-kind', name: 'weird', url: 'http://w', token: 't', kind: 'ftp' },
         'garbage',
         null
       ])
-    ).toEqual([{ id: 'a', name: 'ok', url: 'http://a', token: 't', defaultUser: '', secretKey: '' }]);
+    ).toEqual([
+      { id: 'a', name: 'ok', url: 'http://a', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' },
+      { id: 'legacy', name: 'pre-kind', url: 'http://l', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' },
+      { id: 'db1', name: 'next-dbm', url: 'http://d', token: 't', defaultUser: '', secretKey: '', kind: 'db' },
+      { id: 'bad-kind', name: 'weird', url: 'http://w', token: 't', defaultUser: '', secretKey: '', kind: 'ssh' }
+    ]);
   });
 });

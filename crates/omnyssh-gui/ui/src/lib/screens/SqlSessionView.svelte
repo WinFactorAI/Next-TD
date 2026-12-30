@@ -19,10 +19,13 @@
   import { sessionRestore } from '$lib/stores/sessionRestore';
   import { sqlConnections, allocateResultId, closeResult, type SqlStatementResult } from '$lib/stores/sqlClient';
   import { sqlHistory } from '$lib/stores/sqlHistory';
+  import { sqlScripts, refreshSqlScripts } from '$lib/stores/sqlScripts';
+  import { apiServers } from '$lib/stores/apiServers';
   import { sqlEditorPrefs, sqlEditorFontCss } from '$lib/stores/sqlEditorPrefs';
   import { sqlExplorerWidth, sqlResultsHeight } from '$lib/stores/sqlLayout';
   import {
     sqlConnect,
+    sqlDeleteScript,
     sqlDisconnect,
     sqlExecute,
     sqlListColumns,
@@ -59,6 +62,10 @@
   let loadingTable = $state<string | null>(null);
   let executing = $state(false);
   let historyOpen = $state(false);
+  // The Scripts dropdown's open state, and the name whose trash button is in
+  // its two-step delete confirm (a second click deletes, anything else resets).
+  let scriptsOpen = $state(false);
+  let deletingScript = $state<string | null>(null);
 
   // --- Query tabs ---------------------------------------------------------------
   // One connection, many queries: each tab carries its own editor draft and
@@ -103,6 +110,19 @@
   function patchQuery(patch: Partial<QueryTab>): void {
     if (!activeQuery) return;
     queryTabs = queryTabs.map((q) => (q.id === activeQuery.id ? { ...q, ...patch } : q));
+  }
+
+  /** Delete one synced script and refresh the library. A failure surfaces on
+   *  the status bar (`lastError`) instead of throwing into a click handler. */
+  async function removeScript(name: string): Promise<void> {
+    try {
+      await sqlDeleteScript(name);
+      await refreshSqlScripts();
+    } catch (e) {
+      lastError.set(e instanceof Error ? e.message : String(e));
+    }
+    deletingScript = null;
+    scriptsOpen = false;
   }
 
   /** Strip reorder (the sessions.move pattern, local): splice the dragged tab
@@ -241,6 +261,10 @@
   let disposed = false;
 
   onMount(async () => {
+    // The script library lives in a global store, loaded app-wide — refresh
+    // here too so the dropdown is current even if this is the first SQL
+    // surface opened since a sync elsewhere added scripts.
+    void refreshSqlScripts().catch(() => {});
     // Remembered tabs first, so the first paint already shows them: drafts in
     // strip order, the remembered tab active, results empty (they need a rerun).
     // Ids mint from 0 so the labels read 1..n in strip order — within a session
@@ -540,13 +564,82 @@
         {/if}
 
         <div class="ml-auto flex items-center gap-1">
+          <!-- Scripts dropdown: the synced SQL script library (sqlscripts.toml).
+               Clicking a script loads its content into the query draft — the
+               db-side twin of the history entries below. -->
+          <div class="relative">
+            <button
+              type="button"
+              class={toolBtn}
+              title={$t('sql.scripts')}
+              onclick={() => {
+                scriptsOpen = !scriptsOpen;
+                historyOpen = false;
+              }}
+            >
+              <Icon name="snippets" size={14} />
+              {$t('sql.scripts')}
+            </button>
+            {#if scriptsOpen}
+              <div class="absolute right-0 top-full z-20 mt-1 w-80 rounded-lg border border-default bg-surface p-1 shadow-soft">
+                {#if $sqlScripts.length === 0}
+                  <p class="px-3 py-2 text-xs text-faint">{$t('sql.scriptsEmpty')}</p>
+                {:else}
+                  <ul class="max-h-64 overflow-y-auto">
+                    {#each $sqlScripts as script (script.name)}
+                      {@const origin = $apiServers.find((s) => s.id === script.origin)?.name}
+                      <li class="flex items-center gap-1">
+                        <button
+                          type="button"
+                          class="min-w-0 flex-1 rounded px-2 py-1.5 text-left text-sm text-fg hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          title={script.content}
+                          onclick={() => {
+                            patchQuery({ draft: script.content });
+                            scriptsOpen = false;
+                          }}
+                        >
+                          <span class="block truncate font-medium">{script.name}</span>
+                          {#if origin}
+                            <span class="block truncate text-[10px] text-faint">{origin}</span>
+                          {/if}
+                        </button>
+                        {#if deletingScript === script.name}
+                          <button
+                            type="button"
+                            class="shrink-0 rounded px-1.5 py-1 text-xs text-status-crit hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                            onclick={() => void removeScript(script.name)}
+                          >
+                            {$t('sql.scriptsDeleteConfirm')}
+                          </button>
+                        {:else}
+                          <button
+                            type="button"
+                            class="shrink-0 rounded p-1 text-muted hover:text-status-crit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                            title={$t('sql.scriptsDelete')}
+                            aria-label={$t('sql.scriptsDelete')}
+                            onclick={() => (deletingScript = script.name)}
+                          >
+                            <Icon name="trash" size={12} />
+                          </button>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            {/if}
+          </div>
+
           <!-- History dropdown -->
           <div class="relative">
             <button
               type="button"
               class={toolBtn}
               title={$t('sql.history')}
-              onclick={() => (historyOpen = !historyOpen)}
+              onclick={() => {
+                historyOpen = !historyOpen;
+                scriptsOpen = false;
+              }}
             >
               <Icon name="wrap" size={14} />
               {$t('sql.history')}

@@ -32,6 +32,7 @@
   import { apiServers } from '$lib/stores/apiServers';
   import { serverTabs, LOCAL_TAB } from '$lib/stores/serverTabs';
   import { sqlConnections } from '$lib/stores/sqlClient';
+  import { refreshSqlScripts } from '$lib/stores/sqlScripts';
   import { lastError } from '$lib/stores/notifications';
   import {
     saveHost,
@@ -50,7 +51,7 @@
     sqlDeleteConnection,
     sqlListConnections
   } from '$lib/ipc/commands';
-  import { buildAssetRows, buildSyncDbInputs, buildSyncInputs, materializeKeys, syncSnippets } from '$lib/apiImport';
+  import { buildAssetRows, buildSyncDbInputs, buildSyncInputs, materializeKeys, syncSnippets, syncSqlScripts } from '$lib/apiImport';
   import type { ImportSummaryDto } from '$lib/bindings';
   import { isGroupHotkey, isRefreshHotkey } from '$lib/stores/ui';
   import { beginKeySetup, dismissKeySetup } from '$lib/stores/keySetup';
@@ -116,7 +117,9 @@
         snippetsAdded: 0,
         snippetsUpdated: 0,
         dbsAdded: 0,
-        dbsUpdated: 0
+        dbsUpdated: 0,
+        scriptsAdded: 0,
+        scriptsUpdated: 0
       };
       const failures: string[] = [];
       for (const server of $apiServers) {
@@ -132,7 +135,10 @@
           );
           const res = await importApiData(
             buildSyncInputs(assets.items, existing, server.defaultUser, server.id, keyPaths),
-            syncSnippets(commands.items, server.id),
+            // A db-kind server's commands are SQL for the query window — they
+            // ride the script cargo and the snippet cargo stays empty. An
+            // ssh-kind server keeps the snippet cargo (shell for the runner).
+            server.kind === 'db' ? [] : syncSnippets(commands.items, server.id),
             // Database-protocol assets ride the same batch: saved SQL
             // connections attributed to this server, upserted by name.
             buildSyncDbInputs(
@@ -140,7 +146,8 @@
               new Set($sqlConnections.map((c) => c.name)),
               server.defaultUser,
               server.id
-            )
+            ),
+            server.kind === 'db' ? syncSqlScripts(commands.items, server.id) : []
           );
           summary.hostsAdded += res.hostsAdded;
           summary.hostsUpdated += res.hostsUpdated;
@@ -148,6 +155,8 @@
           summary.snippetsUpdated += res.snippetsUpdated;
           summary.dbsAdded += res.dbsAdded ?? 0;
           summary.dbsUpdated += res.dbsUpdated ?? 0;
+          summary.scriptsAdded += res.scriptsAdded ?? 0;
+          summary.scriptsUpdated += res.scriptsUpdated ?? 0;
         } catch (e) {
           // This server only: the rest still sync, and the result says which
           // ones made it and which did not.
@@ -157,10 +166,11 @@
       }
       // The same refresh paths the import dialog uses: hosts arrive via the
       // `hosts-loaded` event, snippets from their own list command, db
-      // connections from theirs.
+      // connections and SQL scripts from theirs.
       await reloadHosts().catch(() => {});
       await listSnippets().then(snippets.set).catch(() => {});
       await refreshConnections();
+      await refreshSqlScripts().catch(() => {});
       sync = { kind: 'done', summary, failures: failures.length ? failures : undefined };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -910,7 +920,7 @@
   {#if dbShown.length > 0}
     {#if dbGroups}
       {#each dbGroups as group (group.tag ?? '')}
-        <section class="mt-6" aria-label={$t('dashboard.sectionAria', { tag: group.tag ?? $t('dashboard.untagged') })}>
+        <section class="mt-6" aria-label={$t('dashboard.dbSectionAria', { tag: group.tag ?? $t('dashboard.untagged') })}>
           <h2 class="mb-3 flex items-center gap-2">
             <Icon name="database" size={14} />
             <span class="text-sm font-semibold {group.tag === null ? 'italic text-muted' : ''}">

@@ -21,7 +21,7 @@
   import { autostart, hydrateAutostart, toggleAutostart } from '$lib/stores/autostart';
   import { checkUpdate, loadUpdateConfig, saveUpdateConfig, testApiServer } from '$lib/ipc/commands';
   import { installedVersion } from '$lib/ipc/appInfo';
-  import { apiServers, type ApiServerEntry } from '$lib/stores/apiServers';
+  import { apiServers, type ApiServerEntry, type ApiServerKind } from '$lib/stores/apiServers';
   import {
     terminalPrefs,
     FONT_PRESETS,
@@ -242,6 +242,7 @@
   let formToken = $state('');
   let formSecret = $state('');
   let formUser = $state('');
+  let formKind = $state<ApiServerKind>('ssh');
   let formError = $state<string | null>(null);
 
   $effect(() => {
@@ -253,12 +254,14 @@
       formToken = dialog.server.token;
       formSecret = dialog.server.secretKey;
       formUser = dialog.server.defaultUser;
+      formKind = dialog.server.kind;
     } else {
       formName = '';
       formUrl = '';
       formToken = '';
       formSecret = '';
       formUser = '';
+      formKind = 'ssh';
     }
   });
 
@@ -274,7 +277,7 @@
       formError = translate('settings.apiServers.formUrl');
       return;
     }
-    const entry = { name, url, token, defaultUser: formUser.trim(), secretKey: formSecret.trim() };
+    const entry = { name, url, token, defaultUser: formUser.trim(), secretKey: formSecret.trim(), kind: formKind };
     if (serverDialog?.kind === 'edit') apiServers.update(serverDialog.server.id, entry);
     else apiServers.add(entry);
     serverDialog = null;
@@ -758,6 +761,30 @@
           <span>{$t('settings.apiServers.name')}</span>
           <input bind:value={formName} class={field} placeholder="ops-bastion" />
         </label>
+        <!-- What the server serves — routes its synced commands: SSH shell for
+             the snippet runner, or SQL for the query window's script library. -->
+        <div class="block space-y-1 text-xs font-medium text-muted">
+          <span>{$t('settings.apiServers.kind')}</span>
+          <div class="flex gap-1 rounded-xl bg-surface-inset p-1">
+            <button
+              type="button"
+              class="{seg} {segState(formKind === 'ssh')}"
+              aria-pressed={formKind === 'ssh'}
+              onclick={() => (formKind = 'ssh')}
+            >
+              {$t('settings.apiServers.kind.ssh')}
+            </button>
+            <button
+              type="button"
+              class="{seg} {segState(formKind === 'db')}"
+              aria-pressed={formKind === 'db'}
+              onclick={() => (formKind = 'db')}
+            >
+              {$t('settings.apiServers.kind.db')}
+            </button>
+          </div>
+          <span class="block text-faint">{$t('settings.apiServers.kind.hint')}</span>
+        </div>
         <label class="block space-y-1 text-xs font-medium text-muted">
           <span>{$t('settings.apiServers.url')}</span>
           <input bind:value={formUrl} class="{field} font-mono" placeholder="http://localhost:8088" />
