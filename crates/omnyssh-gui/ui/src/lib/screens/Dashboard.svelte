@@ -49,7 +49,7 @@
     sqlDeleteConnection,
     sqlListConnections
   } from '$lib/ipc/commands';
-  import { buildAssetRows, buildSyncInputs, materializeKeys, syncSnippets } from '$lib/apiImport';
+  import { buildAssetRows, buildSyncDbInputs, buildSyncInputs, materializeKeys, syncSnippets } from '$lib/apiImport';
   import type { ImportSummaryDto } from '$lib/bindings';
   import { isGroupHotkey, isRefreshHotkey } from '$lib/stores/ui';
   import { beginKeySetup, dismissKeySetup } from '$lib/stores/keySetup';
@@ -113,7 +113,9 @@
         hostsAdded: 0,
         hostsUpdated: 0,
         snippetsAdded: 0,
-        snippetsUpdated: 0
+        snippetsUpdated: 0,
+        dbsAdded: 0,
+        dbsUpdated: 0
       };
       const failures: string[] = [];
       for (const server of $apiServers) {
@@ -129,12 +131,22 @@
           );
           const res = await importApiData(
             buildSyncInputs(assets.items, existing, server.defaultUser, server.id, keyPaths),
-            syncSnippets(commands.items, server.id)
+            syncSnippets(commands.items, server.id),
+            // Database-protocol assets ride the same batch: saved SQL
+            // connections attributed to this server, upserted by name.
+            buildSyncDbInputs(
+              assets.items,
+              new Set($sqlConnections.map((c) => c.name)),
+              server.defaultUser,
+              server.id
+            )
           );
           summary.hostsAdded += res.hostsAdded;
           summary.hostsUpdated += res.hostsUpdated;
           summary.snippetsAdded += res.snippetsAdded;
           summary.snippetsUpdated += res.snippetsUpdated;
+          summary.dbsAdded += res.dbsAdded ?? 0;
+          summary.dbsUpdated += res.dbsUpdated ?? 0;
         } catch (e) {
           // This server only: the rest still sync, and the result says which
           // ones made it and which did not.
@@ -143,9 +155,11 @@
         }
       }
       // The same refresh paths the import dialog uses: hosts arrive via the
-      // `hosts-loaded` event, snippets from their own list command.
+      // `hosts-loaded` event, snippets from their own list command, db
+      // connections from theirs.
       await reloadHosts().catch(() => {});
       await listSnippets().then(snippets.set).catch(() => {});
+      await refreshConnections();
       sync = { kind: 'done', summary, failures: failures.length ? failures : undefined };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -520,6 +534,18 @@
       : $sqlConnections
   );
 
+  // Db cards scope by the server tab the way host cards do (`filterByServer`'s
+  // twin): All shows every connection, a server tab the ones its assets
+  // imported (`apiServer` attribution), Local the hand-added ones — a source
+  // whose server entry is gone falls back to Local, like hosts do.
+  const dbShown = $derived(
+    activeTab === ''
+      ? dbCards
+      : activeTab === LOCAL_TAB
+        ? dbCards.filter((c) => !c.apiServer || !serverIds.includes(c.apiServer))
+        : dbCards.filter((c) => c.apiServer === activeTab)
+  );
+
   // Host-first auto key-setup (tech-gui.md §4.2), once the confirm dialog is accepted.
   // Open the progress panel immediately, then kick the backend flow; its progress/outcome arrive as `key-setup-*` events.
   // A synchronous reject (unknown host) closes the panel and surfaces the error.
@@ -612,6 +638,12 @@
                     snippetsAdded: sync.summary.snippetsAdded,
                     snippetsUpdated: sync.summary.snippetsUpdated
                   })}
+                  {#if (sync.summary.dbsAdded ?? 0) + (sync.summary.dbsUpdated ?? 0) > 0}
+                    {' · '}{$t('apiSync.done.dbs', {
+                      added: sync.summary.dbsAdded ?? 0,
+                      updated: sync.summary.dbsUpdated ?? 0
+                    })}
+                  {/if}
                 </p>
                 {#if sync.failures}
                   <p class="mt-1 text-status-crit">
@@ -798,7 +830,7 @@
     </div>
   {/if}
 
-  {#if $serverCards.length === 0 && dbCards.length === 0}
+  {#if $serverCards.length === 0 && dbShown.length === 0}
     <div class="flex flex-col items-center justify-center gap-2 py-20 text-center">
       <p class="font-medium">{$t('dashboard.empty.title')}</p>
       <p class="text-sm text-muted">{$t('dashboard.empty.hint')}</p>
@@ -813,7 +845,7 @@
         </button>
       </div>
     </div>
-  {:else if visibleCards.length === 0 && dbCards.length === 0}
+  {:else if visibleCards.length === 0 && dbShown.length === 0}
     <div class="flex flex-col items-center justify-center gap-2 py-20 text-center">
       <p class="text-sm text-muted">{$t('dashboard.noMatch', { query })}</p>
     </div>
@@ -865,17 +897,18 @@
   <!-- Database connections: the dashboard's second card kind. A db card is
        deliberately thinner than a host card — no metrics to show, the point is
        identify + open. The whole surface opens a SQL session; edit/delete ride
-       the same connection editor the SQL screen uses. -->
-  {#if dbCards.length > 0}
+       the same connection editor the SQL screen uses. All-tab only (`dbShown`)
+       — a server tab is that server's hosts and nothing else. -->
+  {#if dbShown.length > 0}
     <section class="mt-6" aria-label={$t('dashboard.dbSection')}>
       <h2 class="mb-3 flex items-center gap-2">
         <Icon name="database" size={14} />
         <span class="text-sm font-semibold">{$t('dashboard.dbSection')}</span>
-        <span class="text-xs tabular-nums text-faint">{dbCards.length}</span>
+        <span class="text-xs tabular-nums text-faint">{dbShown.length}</span>
         <span class="flex-1 border-t border-default"></span>
       </h2>
       <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(19rem,1fr))]">
-        {#each dbCards as connection (connection.id)}
+        {#each dbShown as connection (connection.id)}
           <Surface class="flex flex-col gap-3 p-4">
             <button
               type="button"

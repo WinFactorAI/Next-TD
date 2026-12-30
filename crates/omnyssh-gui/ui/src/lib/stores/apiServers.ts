@@ -115,6 +115,20 @@ function createApiServers() {
         true
       );
     },
+    /** Move one server to `toIndex` (the settings list's drag reorder). The index
+     *  is clamped into range; a no-op move keeps the list, and a missing id is
+     *  ignored. The order is the dashboard's and snippets' tab order. */
+    move(id: string, toIndex: number): void {
+      const list = get(apiServers);
+      const from = list.findIndex((s) => s.id === id);
+      if (from === -1) return;
+      const target = Math.max(0, Math.min(list.length - 1, toIndex));
+      if (from === target) return;
+      const next = [...list];
+      const [row] = next.splice(from, 1);
+      next.splice(target, 0, row);
+      apply(next, true);
+    },
     /** Reconcile with the canonical tauri-plugin-store value once Tauri is reachable. */
     async hydrate(): Promise<void> {
       try {

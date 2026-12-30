@@ -562,11 +562,15 @@ async fetchApiCommands(url: string, token: string, nameFilter: string | null) : 
  * the edit-form preservation rules (secrets and metadata survive an update),
  * snippets upsert by name the same way `save_snippet` does. One atomic write
  * per file. The frontend follows this with `reload_hosts` (whose
- * `hosts-loaded` event refreshes the store) and `list_snippets`.
+ * `hosts-loaded` event refreshes the store) and `list_snippets`. DB
+ * connections are the third cargo: database-protocol assets (`mysql`/
+ * `postgresql`) land in `dbconns.toml` attributed to their server, upserted
+ * by name the way hosts are (a re-sync updates in place, and a blank
+ * password keeps the stored secret).
  */
-async importApiData(hosts: HostInputDto[], snippets: SnippetDto[]) : Promise<Result<ImportSummaryDto, CommandError>> {
+async importApiData(hosts: HostInputDto[], snippets: SnippetDto[], dbConnections: SqlConnectionInputDto[]) : Promise<Result<ImportSummaryDto, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("import_api_data", { hosts, snippets }) };
+    return { status: "ok", data: await TAURI_INVOKE("import_api_data", { hosts, snippets, dbConnections }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -919,7 +923,13 @@ export type HostsLoaded = HostDto[]
 /**
  * What one bulk import changed, shown inline by the import dialog.
  */
-export type ImportSummaryDto = { hostsAdded: number; hostsUpdated: number; snippetsAdded: number; snippetsUpdated: number }
+export type ImportSummaryDto = { hostsAdded: number; hostsUpdated: number; snippetsAdded: number; snippetsUpdated: number; 
+/**
+ * DB connections imported from database-protocol assets (`mysql`/
+ * `postgresql`): the asset sync's third cargo, upserted by name the way
+ * hosts are.
+ */
+dbsAdded: number; dbsUpdated: number }
 /**
  * A private key is encrypted and no passphrase is cached yet. Frontends prompt
  * once per key path; the passphrase never crosses back out of the backend.
@@ -1084,13 +1094,19 @@ export type SqlConnectDto = { handle: number; version: string }
  * `HostDto` it never carries the password: the backend keeps it, and the
  * editor's blank password field means "keep the stored one".
  */
-export type SqlConnectionDto = { id: number; name: string; kind: SqlKindDto; host: string; port: number; username: string; defaultDb?: string | null }
+export type SqlConnectionDto = { id: number; name: string; kind: SqlKindDto; host: string; port: number; username: string; defaultDb?: string | null; 
+/**
+ * The API server entry the connection was imported from, when it was —
+ * absent for hand-added ones. Drives the dashboard's per-server tabs.
+ */
+apiServer?: string | null }
 /**
  * Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
  * arrives here but never travels back out; `None` on an edit keeps the
- * stored one. `id` absent means "assign a new id".
+ * stored one. `id` absent means "assign a new id". `api_server` attributes an
+ * API import to its server; absent on an edit keeps the stored source.
  */
-export type SqlConnectionInputDto = { id?: number | null; name: string; kind: SqlKindDto; host: string; port: number; username: string; password?: string | null; defaultDb?: string | null }
+export type SqlConnectionInputDto = { id?: number | null; name: string; kind: SqlKindDto; host: string; port: number; username: string; password?: string | null; defaultDb?: string | null; apiServer?: string | null }
 /**
  * Which wire protocol a saved SQL connection speaks. Tagged in camelCase like
  * `HostSourceDto`, so the TS side narrows on the same shape it persists.

@@ -227,20 +227,18 @@ async fn connect_bounded(record: &SqlConnection) -> Result<(DbHandle, String), C
     }
 }
 
-/// Builds the persisted record from the form input, back-filling the stored
-/// password when the form left it blank (an edit; a new record starts empty).
-fn resolve(input: &SqlConnectionInputDto, stored: &[SqlConnection]) -> SqlConnection {
-    let id = match input.id {
-        Some(id) => id,
-        None => stored.iter().map(|c| c.id).max().unwrap_or(0) + 1,
-    };
+/// Builds the persisted record from the form input against one existing entry
+/// (when there is one): a blank password keeps the stored secret, an absent
+/// `api_server` keeps the stored source — the editor never shows either field,
+/// so its saves must not blank them.
+fn merge(input: &SqlConnectionInputDto, existing: Option<&SqlConnection>, id: u32) -> SqlConnection {
     let password = match input.password.as_deref() {
         Some(p) if !p.is_empty() => p.to_string(),
-        _ => stored
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.password.clone())
-            .unwrap_or_default(),
+        _ => existing.map(|c| c.password.clone()).unwrap_or_default(),
+    };
+    let api_server = match input.api_server.as_deref() {
+        Some(s) if !s.is_empty() => Some(s.to_string()),
+        _ => existing.and_then(|c| c.api_server.clone()),
     };
     SqlConnection {
         id,
@@ -259,7 +257,35 @@ fn resolve(input: &SqlConnectionInputDto, stored: &[SqlConnection]) -> SqlConnec
             .map(str::trim)
             .filter(|db| !db.is_empty())
             .map(str::to_string),
+        api_server,
     }
+}
+
+/// The editor's save: the form's `id` names the entry it edits.
+fn resolve(input: &SqlConnectionInputDto, stored: &[SqlConnection]) -> SqlConnection {
+    let id = match input.id {
+        Some(id) => id,
+        None => stored.iter().map(|c| c.id).max().unwrap_or(0) + 1,
+    };
+    merge(input, stored.iter().find(|c| c.id == id), id)
+}
+
+/// The import path's save: a synced batch carries no local ids, so the name
+/// matches first (`import_api_data` upserts by name the way hosts do); only a
+/// name-less fallback would ever consult `input.id`. A blank password still
+/// keeps the stored secret, so a re-sync never clobbers a working login.
+pub(crate) fn resolve_import(
+    input: &SqlConnectionInputDto,
+    stored: &[SqlConnection],
+) -> SqlConnection {
+    let existing = stored
+        .iter()
+        .find(|c| c.name == input.name.trim())
+        .or_else(|| input.id.and_then(|id| stored.iter().find(|c| c.id == id)));
+    let id = existing
+        .map(|c| c.id)
+        .unwrap_or_else(|| stored.iter().map(|c| c.id).max().unwrap_or(0) + 1);
+    merge(input, existing, id)
 }
 
 /// Loads the saved list off the async worker (file I/O is blocking).
@@ -319,6 +345,7 @@ mod tests {
             username: "root".into(),
             password: password.map(str::to_string),
             default_db: Some("  ".into()), // trims to None
+            api_server: None,
         }
     }
 
@@ -332,6 +359,7 @@ mod tests {
             username: "root".into(),
             password: password.into(),
             default_db: None,
+api_server: None,
         }
     }
 
@@ -365,5 +393,60 @@ mod tests {
         assert_eq!(record.password, "");
         // Whitespace-only optional fields collapse to None.
         assert_eq!(record.default_db, None);
+    }
+
+    #[test]
+    fn an_edit_keeps_the_stored_api_server() {
+        // The editor never shows the source field, so its saves arrive
+        // without one — a synced connection must not lose its attribution.
+        let mut synced = stored(4, "old-secret");
+        synced.api_server = Some("srv1".to_owned());
+        let record = resolve(&input(Some(4), None), &[synced]);
+        assert_eq!(record.api_server.as_deref(), Some("srv1"));
+    }
+
+    #[test]
+    fn the_import_resolution_matches_by_name_and_mints_ids() {
+        let mut prod = stored(9, "kept");
+        prod.name = "prod-db".to_owned();
+        let list = vec![stored(2, "x"), prod];
+        // A name match with a blank password: the entry's id and secret stay.
+        let update = resolve_import(
+            &SqlConnectionInputDto {
+                id: None,
+                name: "prod-db".to_owned(),
+                kind: SqlKindDto::MySql,
+                host: "10.0.0.5".to_owned(),
+                port: 3306,
+                username: "app".to_owned(),
+                password: None,
+                default_db: None,
+                api_server: Some("srv1".to_owned()),
+            },
+            &list,
+        );
+        assert_eq!(update.id, 9);
+        assert_eq!(update.password, "kept");
+        assert_eq!(update.api_server.as_deref(), Some("srv1"));
+        // No name match: the next id, fresh (here empty) secret. (The helper
+        // `input` is named "local", which stored(2) also is — a by-name match
+        // by design — so the no-match case needs its own name.)
+        let fresh = resolve_import(
+            &SqlConnectionInputDto {
+                id: None,
+                name: "fresh-db".to_owned(),
+                kind: SqlKindDto::MySql,
+                host: "10.0.0.6".to_owned(),
+                port: 3306,
+                username: "root".to_owned(),
+                password: None,
+                default_db: None,
+                api_server: None,
+            },
+            &list,
+        );
+        assert_eq!(fresh.id, 10);
+        assert_eq!(fresh.password, "");
+        assert_eq!(fresh.api_server, None);
     }
 }

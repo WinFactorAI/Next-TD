@@ -4,12 +4,29 @@
 // username field first, then the server's default user, else blank ("fill it
 // in after import" — the host editor's `user` default is `root` on save).
 
-import type { ApiAssetDto, ApiCommandDto, HostInputDto, SnippetDto } from '$lib/bindings';
+import type {
+  ApiAssetDto,
+  ApiCommandDto,
+  HostInputDto,
+  SnippetDto,
+  SqlConnectionInputDto,
+  SqlKindDto
+} from '$lib/bindings';
 
 /** Whether an asset can become an SSH host here. Only ssh is importable. */
 export function isSshAsset(asset: ApiAssetDto): boolean {
   const protocol = (asset.protocol ?? 'ssh').trim().toLowerCase();
   return protocol === 'ssh' || protocol === '';
+}
+
+/** The SQL dialect a database-protocol asset speaks, when it speaks one we
+ *  support: such assets import as saved SQL connections attributed to their
+ *  server, the ssh assets' twin cargo. Everything else stays unimportable. */
+export function dbKindFromProtocol(protocol: string | null | undefined): SqlKindDto | null {
+  const value = (protocol ?? '').trim().toLowerCase();
+  if (value === 'mysql' || value === 'mariadb') return 'mySql';
+  if (value === 'postgres' || value === 'postgresql' || value === 'pg') return 'postgres';
+  return null;
 }
 
 /** The name an imported host gets: the asset name, else the remark, else the
@@ -31,7 +48,11 @@ export interface AssetRow {
   asset: ApiAssetDto;
   displayName: string;
   user: string;
+  /** Can import as something — an SSH host or a SQL connection. */
   importable: boolean;
+  /** The SQL dialect for database-protocol assets; `null` for ssh rows (which
+   *  become hosts) and for protocols we cannot import at all. */
+  dbKind: SqlKindDto | null;
   /** The name the host will be saved under (deduped among picked new items). */
   hostName: string;
   /** `new` locally unknown, `exists` a local host already owns the name. */
@@ -49,20 +70,25 @@ export interface CommandRow {
  *  the local new/exists state. An `exists` row keeps its exact name — picking
  *  it means "update in place" (the backend upsert preserves secrets/metadata).
  *  Name dedup among *new* rows appends `#2`, `#3`… so a batch import never
- *  silently overwrites a local host or a sibling from the same batch. */
+ *  silently overwrites a local host or a sibling from the same batch. DB rows
+ *  resolve their new/exists state against saved SQL connections (a host and a
+ *  connection may share a name — different namespaces, different stores). */
 export function buildAssetRows(
   assets: ApiAssetDto[],
   existingHostNames: ReadonlySet<string>,
-  defaultUser: string
+  defaultUser: string,
+  existingConnectionNames?: ReadonlySet<string>
 ): AssetRow[] {
+  const connections = existingConnectionNames ?? new Set<string>();
   const used = new Set(existingHostNames);
   const rows: AssetRow[] = [];
   for (const asset of assets) {
     const displayName = hostDisplayName(asset);
-    const importable = isSshAsset(asset);
-    const exists = existingHostNames.has(displayName);
-    // Non-ssh rows keep their raw display name (they cannot be picked, so the
-    // dedup pass below never reaches them).
+    const dbKind = isSshAsset(asset) ? null : dbKindFromProtocol(asset.protocol);
+    const importable = dbKind !== null || isSshAsset(asset);
+    const exists = dbKind ? connections.has(displayName) : existingHostNames.has(displayName);
+    // Unimportable rows keep their raw display name (they cannot be picked, so
+    // the dedup pass below never reaches them).
     let hostName = displayName;
     if (importable && !exists) {
       if (used.has(hostName)) {
@@ -80,6 +106,7 @@ export function buildAssetRows(
       displayName,
       user: resolveUser(asset, defaultUser),
       importable,
+      dbKind,
       hostName,
       state: exists ? 'exists' : 'new'
     });
@@ -126,6 +153,25 @@ export function assetToHostInput(row: AssetRow, apiServer?: string, keyPaths?: M
   };
 }
 
+/** The SQL connection payload a picked db-protocol row imports as, attributed
+ *  to the API server entry `apiServer` — the dashboard's per-server tabs key
+ *  on it. A blank password keeps the stored secret on a re-import; the port
+ *  falls back to the dialect's default when the asset carries none. */
+export function assetToSqlConnection(row: AssetRow, apiServer?: string): SqlConnectionInputDto {
+  const kind = row.dbKind ?? 'mySql';
+  return {
+    id: null,
+    name: row.hostName,
+    kind,
+    host: row.asset.hostname.trim(),
+    port: row.asset.port ?? (kind === 'postgres' ? 5432 : 3306),
+    username: row.user,
+    password: row.asset.password?.trim() || undefined,
+    defaultDb: undefined,
+    apiServer
+  };
+}
+
 /** The snippet payload a picked command row imports as: global scope, no
  *  params (the remote format has none), `origin` attributes it to its API
  *  server for the snippets screen's per-server tabs. */
@@ -164,19 +210,34 @@ export function buildSyncInputs(
 
 /** Lands every carried private key on disk, keyed by the import's host name:
  *  a key that fails to land fails the import, instead of silently producing a
- *  host that cannot log in. Credentials-less rows cost nothing. */
+ *  host that cannot log in. Credentials-less rows cost nothing; db rows carry
+ *  no key material (an SSH key means nothing to a database).
+ */
 export async function materializeKeys(
   rows: AssetRow[],
   write: (hostName: string, pem: string) => Promise<string>
 ): Promise<Map<string, string>> {
   const paths = new Map<string, string>();
   for (const row of rows) {
-    if (!row.importable) continue;
+    if (!row.importable || row.dbKind) continue;
     const pem = row.asset.privateKey?.trim();
     if (!pem) continue;
     paths.set(row.hostName, await write(row.hostName, pem));
   }
   return paths;
+}
+
+/** The db counterpart of {@link buildSyncInputs}: every database-protocol
+ *  asset becomes a by-name upsert — existing connections update in place, new
+ *  ones keep the `#2` batch dedup. */
+export function buildSyncDbInputs(
+  assets: ApiAssetDto[],
+  existingConnectionNames: ReadonlySet<string>,
+  defaultUser: string,
+  apiServer?: string
+): SqlConnectionInputDto[] {
+  const rows = buildAssetRows(assets, new Set<string>(), defaultUser, existingConnectionNames);
+  return rows.filter((r) => r.dbKind).map((r) => assetToSqlConnection(r, apiServer));
 }
 
 /** The all-commands counterpart of {@link buildSyncInputs}: every command

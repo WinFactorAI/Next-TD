@@ -3,7 +3,7 @@
   // (§5.1), the metric auto-refresh interval and the tray (tauri-plugin-store UI prefs),
   // and the update preferences (`check_on_startup`) + a manual update check. Update prefs
   // persist to the shared config via `save_update_config`; the rest are frontend prefs.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { UpdateConfigDto } from '$lib/bindings';
   import { Surface, Icon, Button } from '$lib/theme';
   import Modal from '$lib/components/Modal.svelte';
@@ -43,6 +43,82 @@
   type ServerDialog = { kind: 'add' } | { kind: 'edit'; server: ApiServerEntry };
   let serverDialog = $state<ServerDialog | null>(null);
   let importServer = $state<ApiServerEntry | null>(null);
+
+  // --- API-server row reorder ---------------------------------------------------------
+  // The grip initiates a pointer-captured drag; the pointer's row becomes the
+  // drop target (drawn as an accent line above it), and the pointer-up commits
+  // one `apiServers.move`. The order is the dashboard's and snippets' server
+  // tab order. Clicks never reorder — only the grip can start one.
+  let drag = $state<{ id: string; fromIndex: number; toIndex: number } | null>(null);
+  let serverListEl = $state<HTMLDivElement>();
+  // Screen-reader notice of where a move landed (drag or keyboard).
+  let announcement = $state('');
+
+  const serverRows = (): HTMLElement[] =>
+    serverListEl ? [...serverListEl.querySelectorAll<HTMLElement>('[data-server-row]')] : [];
+
+  function startRowDrag(e: PointerEvent, id: string, index: number): void {
+    if (e.button !== 0 || !serverListEl) return;
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    drag = { id, fromIndex: index, toIndex: index };
+    const rowAt = (y: number): number => {
+      const rows = serverRows();
+      return rows.findIndex((row) => {
+        const r = row.getBoundingClientRect();
+        return y >= r.top && y <= r.bottom;
+      });
+    };
+    const move = (ev: PointerEvent) => {
+      const target = rowAt(ev.clientY);
+      if (drag && target !== -1 && target !== drag.toIndex) {
+        drag = { ...drag, toIndex: target };
+      }
+    };
+    const finish = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('lostpointercapture', finish);
+      if (drag && drag.toIndex !== drag.fromIndex) {
+        apiServers.move(drag.id, drag.toIndex);
+        announce(drag.id, drag.toIndex);
+      }
+      drag = null;
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('lostpointercapture', finish);
+  }
+
+  // Keyboard reorder on the grip (ArrowUp/Down, Home/End); focus follows the
+  // row to its new place. The keys map to the target index directly.
+  async function gripKey(e: KeyboardEvent, id: string, index: number): Promise<void> {
+    const last = $apiServers.length - 1;
+    const keys: Record<string, number> = {
+      ArrowUp: index - 1,
+      ArrowDown: index + 1,
+      Home: 0,
+      End: last
+    };
+    const to = keys[e.key];
+    if (to === undefined || drag) return;
+    e.preventDefault();
+    if (to < 0 || to > last || to === index) return;
+    apiServers.move(id, to);
+    announce(id, to);
+    await tick();
+    serverListEl?.querySelectorAll<HTMLElement>('[data-server-grip]')[to]?.focus();
+  }
+
+  function announce(id: string, toIndex: number): void {
+    const server = $apiServers.find((s) => s.id === id);
+    if (!server) return;
+    announcement = translate('settings.apiServers.movedTo', {
+      name: server.name,
+      position: toIndex + 1,
+      total: $apiServers.length
+    });
+  }
   // The SQL editor's scheme trio reuses the terminal's label wording.
   const SQL_EDITOR_SCHEME_LABELS: Record<SqlEditorScheme, MessageKey> = {
     follow: 'terminal.scheme.follow',
@@ -441,16 +517,38 @@
     </Surface>
 
     <!-- API servers: asset/command import sources. Each row can test its token
-         and open the import dialog; nothing is pulled until the user asks. -->
+         and open the import dialog; nothing is pulled until the user asks. The
+         rows reorder by grip, and the order is the dashboard's and snippets'
+         server tab order. -->
     <Surface class="p-5">
       <h2 class="mb-3 text-sm font-semibold">{$t('settings.apiServers')}</h2>
-      <div class="space-y-3">
+      <div bind:this={serverListEl} class="space-y-3">
         {#if $apiServers.length === 0}
           <p class="text-xs text-muted">{$t('settings.apiServers.empty')}</p>
         {:else}
-          {#each $apiServers as server (server.id)}
-            <div class="rounded-xl border border-default p-3">
+          {#each $apiServers as server, index (server.id)}
+            <div
+              class="relative rounded-xl border border-default p-3 {drag?.id === server.id ? 'opacity-40' : ''}"
+              data-server-row
+            >
+              {#if drag && drag.toIndex === index && drag.fromIndex !== index}
+                <span class="absolute -top-0.5 left-1 right-1 z-10 h-0.5 rounded bg-accent"></span>
+              {/if}
               <div class="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  data-server-grip
+                  class="shrink-0 cursor-grab touch-none rounded-full p-1 text-faint opacity-40 transition
+                    hover:bg-surface-inset hover:text-fg hover:opacity-100
+                    focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus
+                    active:cursor-grabbing"
+                  title={$t('settings.apiServers.reorderAria', { name: server.name })}
+                  aria-label={$t('settings.apiServers.reorderAria', { name: server.name })}
+                  onpointerdown={(e) => startRowDrag(e, server.id, index)}
+                  onkeydown={(e) => void gripKey(e, server.id, index)}
+                >
+                  <Icon name="grip" size={13} />
+                </button>
                 <div class="min-w-0 flex-1">
                   <p class="truncate text-sm">{server.name}</p>
                   <p class="truncate font-mono text-xs text-faint">{server.url}</p>
@@ -633,6 +731,9 @@
       </Surface>
     {/if}
   </div>
+
+  <!-- Where a server-row move landed (drag or keyboard), for screen readers. -->
+  <p class="sr-only" aria-live="polite">{announcement}</p>
 </section>
 
 {#if serverDialog}

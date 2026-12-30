@@ -396,12 +396,14 @@ export async function fetchApiCommands(
   return res.data;
 }
 
-/** Write the picked items as local hosts/snippets (upsert by name). */
+/** Write the picked items as local hosts/snippets/db connections (upsert by
+ *  name; db connections come from database-protocol assets). */
 export async function importApiData(
   hosts: HostInputDto[],
-  snippets: SnippetDto[]
+  snippets: SnippetDto[],
+  dbConnections: SqlConnectionInputDto[] = []
 ): Promise<ImportSummaryDto> {
-  const res = await commands.importApiData(hosts, snippets);
+  const res = await commands.importApiData(hosts, snippets, dbConnections);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
 }

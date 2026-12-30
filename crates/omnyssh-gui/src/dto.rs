@@ -764,6 +764,11 @@ pub struct ImportSummaryDto {
     pub hosts_updated: u32,
     pub snippets_added: u32,
     pub snippets_updated: u32,
+    /// DB connections imported from database-protocol assets (`mysql`/
+    /// `postgresql`): the asset sync's third cargo, upserted by name the way
+    /// hosts are.
+    pub dbs_added: u32,
+    pub dbs_updated: u32,
 }
 
 impl From<omnyssh_core::assets_api::ApiPing> for ApiPingDto {
@@ -828,11 +833,16 @@ pub struct SqlConnectionDto {
     pub username: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_db: Option<String>,
+    /// The API server entry the connection was imported from, when it was —
+    /// absent for hand-added ones. Drives the dashboard's per-server tabs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_server: Option<String>,
 }
 
 /// Inbound form for save/test — the SQL twin of `HostInputDto`. `password`
 /// arrives here but never travels back out; `None` on an edit keeps the
-/// stored one. `id` absent means "assign a new id".
+/// stored one. `id` absent means "assign a new id". `api_server` attributes an
+/// API import to its server; absent on an edit keeps the stored source.
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlConnectionInputDto {
@@ -847,6 +857,8 @@ pub struct SqlConnectionInputDto {
     pub password: Option<String>,
     #[serde(default)]
     pub default_db: Option<String>,
+    #[serde(default)]
+    pub api_server: Option<String>,
 }
 
 /// A live connection as `sql_connect` hands it back: the handle id every
@@ -910,6 +922,7 @@ impl From<crate::db::SqlConnection> for SqlConnectionDto {
             port: conn.port,
             username: conn.username,
             default_db: conn.default_db,
+            api_server: conn.api_server,
         }
     }
 }
@@ -1530,6 +1543,7 @@ mod tests {
             username: "root".into(),
             password: "s3cret".into(),
             default_db: Some("shop".into()),
+api_server: None,
         };
         let json = serde_json::to_value(SqlConnectionDto::from(conn)).expect("serialise");
         let text = json.to_string();

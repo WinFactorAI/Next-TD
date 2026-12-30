@@ -9,8 +9,11 @@ use omnyssh_core::config::{load_hosts, save_hosts};
 use omnyssh_core::ssh::client::Host;
 
 use crate::commands::hosts::upsert;
+use crate::commands::sql::resolve_import;
+use crate::db;
 use crate::dto::{
-    ApiAssetBatchDto, ApiCommandBatchDto, ApiPingDto, HostInputDto, ImportSummaryDto, SnippetDto,
+    ApiAssetBatchDto, ApiCommandBatchDto, ApiPingDto, HostInputDto, ImportSummaryDto,
+    SqlConnectionInputDto, SnippetDto,
 };
 use crate::error::CommandError;
 
@@ -97,14 +100,19 @@ pub async fn fetch_api_commands(
 /// the edit-form preservation rules (secrets and metadata survive an update),
 /// snippets upsert by name the same way `save_snippet` does. One atomic write
 /// per file. The frontend follows this with `reload_hosts` (whose
-/// `hosts-loaded` event refreshes the store) and `list_snippets`.
+/// `hosts-loaded` event refreshes the store) and `list_snippets`. DB
+/// connections are the third cargo: database-protocol assets (`mysql`/
+/// `postgresql`) land in `dbconns.toml` attributed to their server, upserted
+/// by name the way hosts are (a re-sync updates in place, and a blank
+/// password keeps the stored secret).
 #[tauri::command]
 #[specta::specta]
 pub async fn import_api_data(
     hosts: Vec<HostInputDto>,
     snippets: Vec<SnippetDto>,
+    db_connections: Vec<SqlConnectionInputDto>,
 ) -> Result<ImportSummaryDto, CommandError> {
-    if hosts.is_empty() && snippets.is_empty() {
+    if hosts.is_empty() && snippets.is_empty() && db_connections.is_empty() {
         return Err(CommandError {
             message: "nothing to import".to_owned(),
         });
@@ -143,6 +151,24 @@ pub async fn import_api_data(
                 }
             }
             save_snippets(&list).map_err(error)?;
+        }
+
+        if !db_connections.is_empty() {
+            let mut conns = db::load_connections().map_err(error)?;
+            for input in db_connections {
+                let record = resolve_import(&input, &conns);
+                match conns.iter().position(|c| c.name == record.name) {
+                    Some(i) => {
+                        conns[i] = record;
+                        summary.dbs_updated += 1;
+                    }
+                    None => {
+                        conns.push(record);
+                        summary.dbs_added += 1;
+                    }
+                }
+            }
+            db::save_connections(&conns).map_err(error)?;
         }
 
         Ok(summary)
@@ -191,6 +217,21 @@ source = "manual"
 "##,
         )
         .unwrap();
+        // A pre-existing connection under the name a synced db asset reuses:
+        // the import must keep its id and (blank incoming password) secret.
+        std::fs::write(
+            cfg.join("dbconns.toml"),
+            r##"[[connections]]
+id = 3
+name = "prod-db"
+kind = "mySql"
+host = "10.0.0.5"
+port = 3306
+username = "app"
+password = "kept-secret"
+"##,
+        )
+        .unwrap();
 
         struct Restore(std::path::PathBuf);
         impl Drop for Restore {
@@ -232,16 +273,55 @@ source = "manual"
             origin: None,
         };
 
-        let summary = import_api_data(vec![host], vec![snippet])
+        let db_update = SqlConnectionInputDto {
+            id: None,
+            name: "prod-db".to_owned(),
+            kind: crate::dto::SqlKindDto::MySql,
+            host: "10.0.0.5".to_owned(),
+            port: 3307,
+            username: "app".to_owned(),
+            // Blank: the import keeps the stored secret instead of clobbering it.
+            password: None,
+            default_db: None,
+            api_server: Some("srv1".to_owned()),
+        };
+        let db_new = SqlConnectionInputDto {
+            id: None,
+            name: "analytics".to_owned(),
+            kind: crate::dto::SqlKindDto::Postgres,
+            host: "10.0.0.9".to_owned(),
+            port: 5432,
+            username: "ro".to_owned(),
+            password: Some("fresh".to_owned()),
+            default_db: None,
+            api_server: Some("srv1".to_owned()),
+        };
+
+        let summary = import_api_data(vec![host], vec![snippet], vec![db_update, db_new])
             .await
             .expect("import must succeed against a parseable hosts.toml");
         assert_eq!(summary.hosts_added, 1);
         assert_eq!(summary.hosts_updated, 0);
         assert_eq!(summary.snippets_added, 1);
+        assert_eq!(summary.dbs_added, 1);
+        assert_eq!(summary.dbs_updated, 1);
 
         let hosts = load_hosts().unwrap();
         assert_eq!(hosts.len(), 3, "the two existing hosts survive");
         assert!(hosts.iter().any(|h| h.name == "R740DX-VM-ESXI"));
         assert!(load_snippets().unwrap().iter().any(|s| s.name == "11"));
+
+        let conns = db::load_connections().unwrap();
+        assert_eq!(conns.len(), 2);
+        let prod = conns.iter().find(|c| c.name == "prod-db").unwrap();
+        // The by-name upsert kept the entry's id and secret, and attributed it.
+        assert_eq!(prod.id, 3);
+        assert_eq!(prod.port, 3307, "fields the batch carries do update");
+        assert_eq!(prod.password, "kept-secret");
+        assert_eq!(prod.api_server.as_deref(), Some("srv1"));
+        let analytics = conns.iter().find(|c| c.name == "analytics").unwrap();
+        assert_eq!(analytics.id, 4, "a new connection mints the next id");
+        assert_eq!(analytics.password, "fresh");
+        assert_eq!(analytics.api_server.as_deref(), Some("srv1"));
     }
 }

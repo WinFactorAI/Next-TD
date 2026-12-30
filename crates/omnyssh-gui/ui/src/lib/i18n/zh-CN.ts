@@ -80,6 +80,8 @@ export default <Record<keyof typeof en, string>>{
   'settings.apiServers.import': '导入',
   'settings.apiServers.editAria': '编辑 {name}',
   'settings.apiServers.deleteAria': '删除 {name}',
+  'settings.apiServers.reorderAria': '拖动或用方向键调整 {name} 的顺序',
+  'settings.apiServers.movedTo': '{name} 已移动到第 {position} 位（共 {total} 个）',
   'settings.about': '关于',
   'settings.about.version': '版本',
 
@@ -530,6 +532,7 @@ export default <Record<keyof typeof en, string>>{
   'apiSync.import': '导入 {count} 项',
   'apiSync.done.title': '导入完成',
   'apiSync.done.summary': '新增主机 {hostsAdded} 台、更新 {hostsUpdated} 台 · 新增代码片段 {snippetsAdded} 条、更新 {snippetsUpdated} 条',
+  'apiSync.done.dbs': '新增数据库连接 {added} 个、更新 {updated} 个',
   'apiSync.done.failed': '同步失败：{list}',
 
   // ---- 右键菜单 ----

@@ -52,6 +52,28 @@ describe('apiServers store', () => {
     expect(get(servers).map((s) => s.name)).toEqual(['B']);
   });
 
+  it('moves one entry to a new index and persists the order', async () => {
+    const servers = await fresh();
+    const a = servers.add({ name: 'A', url: 'http://a', token: 't', defaultUser: '', secretKey: '' });
+    const b = servers.add({ name: 'B', url: 'http://b', token: 't', defaultUser: '', secretKey: '' });
+    servers.add({ name: 'C', url: 'http://c', token: 't', defaultUser: '', secretKey: '' });
+
+    servers.move(a, 2);
+    expect(get(servers).map((s) => s.name)).toEqual(['B', 'C', 'A']);
+    expect(get(servers)[2].id).toBe(a);
+    expect(JSON.parse(localStorage.getItem('omnyssh-api-servers')!)?.map((s: { name: string }) => s.name)).toEqual(['B', 'C', 'A']);
+    await vi.waitFor(() => expect(backend.save).toHaveBeenCalled());
+
+    // Out-of-range clamps; unknown ids and no-op moves keep the list.
+    servers.move(a, -5);
+    expect(get(servers).map((s) => s.name)).toEqual(['A', 'B', 'C']);
+    servers.move('nope', 1);
+    expect(get(servers).map((s) => s.name)).toEqual(['A', 'B', 'C']);
+    servers.move(b, 99);
+    expect(get(servers).map((s) => s.name)).toEqual(['A', 'C', 'B']);
+    expect(get(servers)[2].id).toBe(b);
+  });
+
   it('seeds from the localStorage mirror', async () => {
     localStorage.setItem(
       'omnyssh-api-servers',

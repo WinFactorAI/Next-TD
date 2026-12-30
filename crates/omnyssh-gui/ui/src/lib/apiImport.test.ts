@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ApiAssetDto, ApiCommandDto } from '$lib/bindings';
 import {
   assetToHostInput,
+  assetToSqlConnection,
   buildAssetRows,
   buildCommandRows,
+  buildSyncDbInputs,
   buildSyncInputs,
   commandToSnippet,
+  dbKindFromProtocol,
   filterRows,
   hostDisplayName,
   isSshAsset,
@@ -29,6 +32,84 @@ describe('asset mapping', () => {
     expect(isSshAsset(asset({ protocol: 'SSH' }))).toBe(true);
     expect(isSshAsset(asset({ protocol: 'rdp' }))).toBe(false);
     expect(isSshAsset(asset({ protocol: 'vnc' }))).toBe(false);
+  });
+
+  it('database protocols map to a SQL dialect, everything else to none', () => {
+    expect(dbKindFromProtocol('mysql')).toBe('mySql');
+    expect(dbKindFromProtocol(' MariaDB ')).toBe('mySql');
+    expect(dbKindFromProtocol('PostgreSQL')).toBe('postgres');
+    expect(dbKindFromProtocol('pg')).toBe('postgres');
+    expect(dbKindFromProtocol('ssh')).toBeNull();
+    expect(dbKindFromProtocol('vnc')).toBeNull();
+    expect(dbKindFromProtocol(null)).toBeNull();
+    expect(dbKindFromProtocol(undefined)).toBeNull();
+  });
+
+  it('db rows import as connections and resolve exists against saved connections', () => {
+    const rows = buildAssetRows(
+      [asset({ name: 'prod', protocol: 'mysql' }), asset({ name: 'newpg', protocol: 'postgres' })],
+      new Set(['unrelated-host']),
+      'root',
+      new Set(['prod'])
+    );
+    expect(rows[0]).toMatchObject({ importable: true, dbKind: 'mySql', state: 'exists', hostName: 'prod' });
+    expect(rows[1]).toMatchObject({ importable: true, dbKind: 'postgres', state: 'new' });
+    // A vnc row stays unimportable and carries no dialect.
+    const [vnc] = buildAssetRows([asset({ name: 'screen', protocol: 'vnc' })], new Set(), '');
+    expect(vnc).toMatchObject({ importable: false, dbKind: null });
+  });
+
+  it('the connection payload maps the asset and attributes its server', () => {
+    const [row] = buildAssetRows(
+      [asset({ name: 'prod', protocol: 'postgres', port: 6543, username: 'app', password: ' pw ' })],
+      new Set(),
+      'root'
+    );
+    expect(assetToSqlConnection(row, 'srv1')).toEqual({
+      id: null,
+      name: 'prod',
+      kind: 'postgres',
+      host: '10.0.0.5',
+      port: 6543,
+      username: 'app',
+      password: 'pw',
+      defaultDb: undefined,
+      apiServer: 'srv1'
+    });
+    // Port falls back to the dialect default when the asset carries none.
+    const [my] = buildAssetRows([asset({ name: 'm', protocol: 'mysql' })], new Set(), '');
+    expect(assetToSqlConnection(my).port).toBe(3306);
+    const [pg] = buildAssetRows([asset({ name: 'p', protocol: 'postgres' })], new Set(), '');
+    expect(assetToSqlConnection(pg).port).toBe(5432);
+  });
+
+  it('the one-click sync turns db assets into by-name upserts only', () => {
+    const inputs = buildSyncDbInputs(
+      [asset({ name: 'prod', protocol: 'mysql' }), asset({ name: 'web', protocol: 'ssh' }), asset({ name: 'v', protocol: 'vnc' })],
+      new Set(['prod']),
+      'root',
+      'srv1'
+    );
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toMatchObject({ name: 'prod', kind: 'mySql', apiServer: 'srv1' });
+  });
+
+  it('key materialization never touches db rows', async () => {
+    const rows = buildAssetRows(
+      [
+        asset({ name: 'web', protocol: 'ssh', privateKey: '-----BEGIN x' }),
+        asset({ name: 'prod', protocol: 'mysql', privateKey: '-----BEGIN x' })
+      ],
+      new Set(),
+      ''
+    );
+    const wrote: string[] = [];
+    const paths = await materializeKeys(rows, async (name) => {
+      wrote.push(name);
+      return `/keys/${name}`;
+    });
+    expect(wrote).toEqual(['web']);
+    expect(paths.size).toBe(1);
   });
 
   it('display name falls back name → remark → address', () => {

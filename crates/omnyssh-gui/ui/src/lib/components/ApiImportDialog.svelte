@@ -10,10 +10,12 @@
   import { t } from '$lib/i18n';
   import { hosts } from '$lib/stores/hosts';
   import { snippets } from '$lib/stores/snippets';
+  import { sqlConnections } from '$lib/stores/sqlClient';
   import { lastError } from '$lib/stores/notifications';
-  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets, saveSyncedKey } from '$lib/ipc/commands';
+  import { fetchApiAssets, fetchApiCommands, importApiData, reloadHosts, listSnippets, saveSyncedKey, sqlListConnections } from '$lib/ipc/commands';
   import {
     assetToHostInput,
+    assetToSqlConnection,
     materializeKeys,
     buildAssetRows,
     buildCommandRows,
@@ -59,7 +61,10 @@
       assetRows = buildAssetRows(
         assets.items,
         new Set($hosts.map((h) => h.name)),
-        server.defaultUser
+        server.defaultUser,
+        // DB rows resolve their new/exists state against saved connections —
+        // the store is loaded app-wide, no extra fetch needed.
+        new Set($sqlConnections.map((c) => c.name))
       );
       commandRows = buildCommandRows(
         commands.items,
@@ -121,18 +126,25 @@
     importError = null;
     try {
       // Carried keys land on disk first: a key that fails to land fails the
-      // import, instead of producing a host that cannot log in.
+      // import, instead of producing a host that cannot log in. Ssh rows
+      // become hosts, database-protocol rows become saved SQL connections
+      // attributed to this server.
       const picked = assetRows.filter((r) => pickedAssets.has(r.key));
       const keyPaths = await materializeKeys(picked, saveSyncedKey);
-      const hostInputs = picked.map((r) => assetToHostInput(r, server.id, keyPaths));
+      const hostInputs = picked
+        .filter((r) => !r.dbKind)
+        .map((r) => assetToHostInput(r, server.id, keyPaths));
+      const dbInputs = picked.filter((r) => r.dbKind).map((r) => assetToSqlConnection(r, server.id));
       const snippetInputs = commandRows
         .filter((r) => pickedCommands.has(r.key))
         .map((r) => commandToSnippet(r, server.id));
-      const summary = await importApiData(hostInputs, snippetInputs);
+      const summary = await importApiData(hostInputs, snippetInputs, dbInputs);
       // Hosts arrive via the `hosts-loaded` event of reload_hosts; snippets
-      // refresh from their own list command — the same paths every mutation uses.
+      // and connections refresh from their own list commands — the same paths
+      // every mutation uses.
       await reloadHosts().catch(() => {});
       await listSnippets().then(snippets.set).catch(() => {});
+      await sqlListConnections().then(sqlConnections.set).catch(() => {});
       load = { kind: 'done', summary };
     } catch (e) {
       importError = e instanceof Error ? e.message : String(e);
@@ -174,6 +186,12 @@
           snippetsAdded: load.summary.snippetsAdded,
           snippetsUpdated: load.summary.snippetsUpdated
         })}
+        {#if (load.summary.dbsAdded ?? 0) + (load.summary.dbsUpdated ?? 0) > 0}
+          {' · '}{$t('apiSync.done.dbs', {
+            added: load.summary.dbsAdded ?? 0,
+            updated: load.summary.dbsUpdated ?? 0
+          })}
+        {/if}
       </p>
       <div class="flex justify-center pt-1">
         <Button variant="primary" onclick={onClose}>{$t('common.close')}</Button>
@@ -223,6 +241,12 @@
                   </span>
                   {#if !row.importable}
                     <span class="shrink-0 text-[10px] uppercase tracking-wide text-faint">{$t('apiSync.sshOnly')}</span>
+                  {:else if row.dbKind}
+                    <!-- A database-protocol asset imports as a SQL connection. -->
+                    <span class="inline-flex shrink-0 items-center gap-1 text-[10px] uppercase tracking-wide text-faint">
+                      <Icon name="database" size={11} />
+                      {row.dbKind === 'mySql' ? $t('sql.kindMySql') : $t('sql.kindPostgres')}
+                    </span>
                   {:else if !row.user}
                     <span class="shrink-0 text-[10px] opacity-70">{$t('apiSync.userLater')}</span>
                   {/if}

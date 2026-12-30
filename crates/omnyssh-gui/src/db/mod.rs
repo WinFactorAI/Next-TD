@@ -42,6 +42,12 @@ pub struct SqlConnection {
     pub password: String,
     #[serde(default)]
     pub default_db: Option<String>,
+    /// The API server this connection was imported from, when it was — the
+    /// hosts' `api_server` twin, keyed by the server entry's id so the
+    /// dashboard's per-server tabs can scope db cards the way they scope host
+    /// cards. `None` for hand-added connections.
+    #[serde(default)]
+    pub api_server: Option<String>,
 }
 
 /// The two supported wire protocols. Drives every dispatch in the driver layer.
@@ -293,6 +299,7 @@ mod tests {
             username: "root".into(),
             password: "s3cret'\"\\".into(),
             default_db: Some("shop".into()),
+api_server: None,
         }];
         // Serialise directly (no filesystem in unit tests): the TOML wire form
         // must carry every field, including the password, verbatim.

@@ -84,6 +84,8 @@ export default {
   'settings.apiServers.import': 'Import',
   'settings.apiServers.editAria': 'Edit {name}',
   'settings.apiServers.deleteAria': 'Delete {name}',
+  'settings.apiServers.reorderAria': 'Reorder {name} by dragging, or with the arrow keys',
+  'settings.apiServers.movedTo': '{name} moved to position {position} of {total}',
   'settings.about': 'About',
   'settings.about.version': 'Version',
 
@@ -546,6 +548,7 @@ export default {
   'apiSync.import': 'Import {count} item(s)',
   'apiSync.done.title': 'Import complete',
   'apiSync.done.summary': '{hostsAdded} host(s) added, {hostsUpdated} updated · {snippetsAdded} snippet(s) added, {snippetsUpdated} updated',
+  'apiSync.done.dbs': '{added} database connection(s) added, {updated} updated',
   'apiSync.done.failed': 'Failed: {list}',
 
   // ---- Terminal ----
