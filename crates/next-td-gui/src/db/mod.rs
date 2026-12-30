@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use omnyssh_core::utils::platform::app_config_dir;
+use next_td_core::utils::platform::app_config_dir;
 
 /// How many rows one statement may return before the rest are dropped. The
 /// client is a query tool, not an exporter: big reads belong in a user-written
@@ -29,7 +29,7 @@ use omnyssh_core::utils::platform::app_config_dir;
 pub(crate) const ROW_LIMIT: usize = 500;
 
 /// One saved direct connection, persisted whole (password included) in
-/// `~/.config/omnyssh/dbconns.toml`. Mirrors `hosts.toml`: plaintext secrets,
+/// `~/.config/next-td/dbconns.toml`. Mirrors `hosts.toml`: plaintext secrets,
 /// 0600, atomic writes. The IPC layer strips the password into `SqlConnectionDto`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SqlConnection {

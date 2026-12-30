@@ -2,7 +2,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 /// Main application configuration, loaded from
-/// `~/.config/omnyssh/config.toml`.
+/// `~/.config/next-td/config.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -66,7 +66,7 @@ impl UiConfig {
     ///
     /// # Examples
     /// ```
-    /// # use omnyssh_core::config::app_config::UiConfig;
+    /// # use next_td_core::config::app_config::UiConfig;
     /// assert!(UiConfig::is_valid_theme("dracula"));
     /// assert!(!UiConfig::is_valid_theme("unknown"));
     /// ```
@@ -180,7 +180,7 @@ impl Default for KeybindingsConfig {
 // ---------------------------------------------------------------------------
 
 /// Loads the application config from `path`, or from the default location
-/// (`~/.config/omnyssh/config.toml`) when `path` is `None`.
+/// (`~/.config/next-td/config.toml`) when `path` is `None`.
 ///
 /// A missing config file is silently ignored and [`AppConfig::default`] is
 /// returned.  Parse errors are propagated so the user sees them at startup.

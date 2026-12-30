@@ -5,7 +5,7 @@ import { writable } from 'svelte/store';
 // id. Persisted like the dashboard view prefs: canonical via
 // tauri-plugin-store, mirrored to localStorage for first paint and a plain
 // browser (Playwright, vite preview).
-const LOCAL_KEY = 'omnyssh-server-tabs';
+const LOCAL_KEY = 'next-td-server-tabs';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'serverTabs';
 

@@ -112,7 +112,7 @@ async function boot(page: Page, opts: { failUploads?: boolean } = {}): Promise<v
               const chId = (args.onOutput as { id: number }).id;
               const sid = ++nextSession;
               sessionChannel[sid] = chId;
-              setTimeout(() => sendToChannel(chId, 'omnyssh-ready> '), 0);
+              setTimeout(() => sendToChannel(chId, 'next-td-ready> '), 0);
               return Promise.resolve(sid);
             }
             case 'terminal_write':
@@ -674,7 +674,7 @@ test('the panel resizes by drag and by keyboard, and remembers the size', async 
   await page.mouse.up();
   const dragged = (await files.boundingBox())!.width;
   expect(dragged - keyed).toBeGreaterThanOrEqual(90);
-  const saved = await page.evaluate(() => localStorage.getItem('omnyssh-file-panel'));
+  const saved = await page.evaluate(() => localStorage.getItem('next-td-file-panel'));
   expect(saved).toContain(`"size":${Math.round(dragged)}`);
 });
 

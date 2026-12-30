@@ -36,7 +36,7 @@ async function boot(page: Page): Promise<void> {
         }
       }
 
-      localStorage.setItem('omnyssh-api-servers', JSON.stringify(servers));
+      localStorage.setItem('next-td-api-servers', JSON.stringify(servers));
 
       (win as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         invoke: (cmd: string) => {

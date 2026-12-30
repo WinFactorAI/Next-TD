@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Create log directory if it doesn't exist
     let log_dir = dirs::config_dir()
-        .map(|d| d.join("omnyssh"))
+        .map(|d| d.join("next-td"))
         .unwrap_or_else(|| std::path::PathBuf::from("."));
 
     if let Err(e) = std::fs::create_dir_all(&log_dir) {
@@ -29,15 +29,15 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Prune stale rolling log files so they don't accumulate indefinitely.
-    let pruned_logs = omnyssh_core::utils::platform::cleanup_old_logs(
+    let pruned_logs = next_td_core::utils::platform::cleanup_old_logs(
         &log_dir,
-        omnyssh_core::utils::platform::LOG_RETENTION_DAYS,
+        next_td_core::utils::platform::LOG_RETENTION_DAYS,
     );
 
     // Use daily rolling file appender
     // IMPORTANT: _guard must live for the entire duration of the program.
     // If it's dropped, logs will stop being written to the file.
-    let file_appender = tracing_appender::rolling::daily(&log_dir, "omnyssh.log");
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "next-td.log");
     let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
 
     // russh dumps auth packets, login passwords included: its client auth code
@@ -80,7 +80,7 @@ async fn main() -> anyhow::Result<()> {
     // A missing file is silently ignored; a malformed file is reported and
     // we fall back to defaults so the app always starts.
     let mut app_config =
-        match omnyssh_core::config::app_config::load_app_config(cli.config.as_deref()) {
+        match next_td_core::config::app_config::load_app_config(cli.config.as_deref()) {
             Ok(cfg) => {
                 if let Some(ref path) = cli.config {
                     tracing::info!("Loaded config from: {}", path.display());
@@ -89,18 +89,18 @@ async fn main() -> anyhow::Result<()> {
             }
             Err(e) => {
                 tracing::warn!("Config load error (using defaults): {}", e);
-                omnyssh_core::config::app_config::AppConfig::default()
+                next_td_core::config::app_config::AppConfig::default()
             }
         };
 
     // Apply CLI theme override if provided and save it to config.
     if let Some(ref theme) = cli.theme {
-        if omnyssh_core::config::app_config::UiConfig::is_valid_theme(theme) {
+        if next_td_core::config::app_config::UiConfig::is_valid_theme(theme) {
             tracing::info!("Applying theme '{}' and saving to config", theme);
             app_config.ui.theme = theme.clone();
 
             // Save theme to config file for persistence
-            if let Err(e) = omnyssh_core::config::app_config::save_theme_to_config(theme) {
+            if let Err(e) = next_td_core::config::app_config::save_theme_to_config(theme) {
                 eprintln!("Warning: Failed to save theme to config: {}", e);
                 eprintln!("Theme will be applied for this session only.");
             } else {
@@ -110,7 +110,7 @@ async fn main() -> anyhow::Result<()> {
             eprintln!(
                 "Error: Unknown theme '{}'. Available themes: {}",
                 theme,
-                omnyssh_core::config::app_config::UiConfig::available_themes().join(", ")
+                next_td_core::config::app_config::UiConfig::available_themes().join(", ")
             );
             eprintln!(
                 "Falling back to theme from config: '{}'",

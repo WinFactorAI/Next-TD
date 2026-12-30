@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use omnyssh_core::utils::platform::app_config_dir;
+use next_td_core::utils::platform::app_config_dir;
 
 /// One saved SQL script. `origin` is the API server entry id it was synced
 /// from — the snippets' `origin` / connections' `api_server` twin — so the

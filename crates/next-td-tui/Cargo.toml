@@ -1,5 +1,5 @@
 [package]
-name = "omnyssh"
+name = "next-td-tui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ keywords = ["ssh", "tui", "terminal", "devops"]
 categories = ["command-line-utilities"]
 
 [lib]
-name = "omnyssh"
+name = "next_td_tui"
 path = "src/lib.rs"
 
 [[bin]]
@@ -18,7 +18,7 @@ name = "next-td-tui"
 path = "src/main.rs"
 
 [dependencies]
-omnyssh-core = { path = "../omnyssh-core", version = "1.1.5" }
+next-td-core = { path = "../next-td-core", version = "1.1.5" }
 
 # TUI
 ratatui = "0.29"

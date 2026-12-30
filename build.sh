@@ -28,8 +28,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-UI_DIR="crates/omnyssh-gui/ui"
-GUI_DIR="crates/omnyssh-gui"
+UI_DIR="crates/next-td-gui/ui"
+GUI_DIR="crates/next-td-gui"
 
 MODE="release"
 SCOPE="all"
@@ -101,10 +101,10 @@ else
     cargo_build
   fi
   if [[ "$SCOPE" != "tui" ]]; then
-    log "Desktop GUI (cargo build -p omnyssh-gui, embedded frontend)"
+    log "Desktop GUI (cargo build -p next-td-gui, embedded frontend)"
     # custom-protocol embeds ui/build; without it the binary wants the dev
     # server on localhost:5173 and white-screens when run standalone.
-    cargo_build -p omnyssh-gui --features tauri/custom-protocol
+    cargo_build -p next-td-gui --features tauri/custom-protocol
   fi
 fi
 

@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/plugin-store', () => ({ load: vi.fn(async () => backend) })
 
 import { clampWidth, parseWidth, MONITOR_MIN, MONITOR_MAX } from './monitorWidth';
 
-const LOCAL_KEY = 'omnyssh-monitor-width';
+const LOCAL_KEY = 'next-td-monitor-width';
 
 async function fresh() {
   vi.resetModules();

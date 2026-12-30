@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
-use omnyssh_core::event::{CoreEvent, SessionId, TransferId};
-use omnyssh_core::ssh::client::Host;
-use omnyssh_core::ssh::pool::PollManager;
-use omnyssh_core::ssh::pty::PtyManager;
-use omnyssh_core::ssh::sftp::{SftpCommand, SftpManager};
-use omnyssh_core::ssh::tunnel::TunnelManager;
+use next_td_core::event::{CoreEvent, SessionId, TransferId};
+use next_td_core::ssh::client::Host;
+use next_td_core::ssh::pool::PollManager;
+use next_td_core::ssh::pty::PtyManager;
+use next_td_core::ssh::sftp::{SftpCommand, SftpManager};
+use next_td_core::ssh::tunnel::TunnelManager;
 use tauri::ipc::Channel;
 use tokio::sync::mpsc;
 

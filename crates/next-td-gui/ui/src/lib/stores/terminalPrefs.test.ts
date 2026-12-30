@@ -7,7 +7,7 @@ import { get } from 'svelte/store';
 const backend = { get: vi.fn(), set: vi.fn(), save: vi.fn() };
 vi.mock('@tauri-apps/plugin-store', () => ({ load: vi.fn(async () => backend) }));
 
-const LOCAL_KEY = 'omnyssh-terminal-prefs';
+const LOCAL_KEY = 'next-td-terminal-prefs';
 
 async function fresh() {
   vi.resetModules();

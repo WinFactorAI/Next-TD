@@ -5,7 +5,7 @@ import { writable } from 'svelte/store';
 // localStorage mirrors instantly, the plugin-store file is canonical across
 // machines, `hydrate()` reconciles once Tauri is reachable.
 
-const LOCAL_KEY = 'omnyssh-sql-history';
+const LOCAL_KEY = 'next-td-sql-history';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'sqlHistory';
 

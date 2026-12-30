@@ -6,7 +6,7 @@ import { writable } from 'svelte/store';
 // the no-FOUC boot). First launch has no preference yet and follows the OS.
 export type Locale = 'en' | 'zh-CN';
 
-const LOCAL_KEY = 'omnyssh-locale';
+const LOCAL_KEY = 'next-td-locale';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'locale';
 

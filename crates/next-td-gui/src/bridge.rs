@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use omnyssh_core::event::{CoreEvent, SessionId};
+use next_td_core::event::{CoreEvent, SessionId};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::mpsc;
@@ -424,7 +424,7 @@ pub async fn forward_sftp_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use omnyssh_core::ssh::sftp::FileEntry;
+    use next_td_core::ssh::sftp::FileEntry;
     use std::collections::HashMap;
 
     #[derive(Debug, PartialEq)]
@@ -632,11 +632,11 @@ mod tests {
 
     #[test]
     fn key_setup_outcomes_carry_the_password_state() {
-        let key = std::path::PathBuf::from("/k/omnyssh_web_ed25519");
+        let key = std::path::PathBuf::from("/k/next_td_web_ed25519");
         assert_eq!(
             key_setup_json(CoreEvent::KeySetupComplete("web".into(), key.clone())),
             serde_json::json!({
-                "hostName": "web", "keyPath": "/k/omnyssh_web_ed25519", "passwordOff": true
+                "hostName": "web", "keyPath": "/k/next_td_web_ed25519", "passwordOff": true
             })
         );
         assert_eq!(

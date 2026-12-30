@@ -170,9 +170,9 @@ describe('asset mapping', () => {
       new Set(),
       'root'
     );
-    const withKeys = assetToHostInput(row, 'srv', new Map([['web', '/home/me/.ssh/omnyssh-sync-web.key']]));
+    const withKeys = assetToHostInput(row, 'srv', new Map([['web', '/home/me/.ssh/next-td-sync-web.key']]));
     expect(withKeys.password).toBe('s3cret');
-    expect(withKeys.identityFile).toBe('/home/me/.ssh/omnyssh-sync-web.key');
+    expect(withKeys.identityFile).toBe('/home/me/.ssh/next-td-sync-web.key');
     // No keyPaths (or a credentials-less asset): both stay undefined, so the
     // backend's upsert preserves whatever the local host already has.
     const bare = assetToHostInput(row);

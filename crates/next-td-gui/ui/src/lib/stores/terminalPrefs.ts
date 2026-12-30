@@ -4,7 +4,7 @@ import { writable } from 'svelte/store';
 // app theme or pins its own colors. Persisted like every other pref:
 // tauri-plugin-store canonical, localStorage mirror for first paint and for a
 // plain browser (Playwright, vite preview).
-const LOCAL_KEY = 'omnyssh-terminal-prefs';
+const LOCAL_KEY = 'next-td-terminal-prefs';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'terminalPrefs';
 

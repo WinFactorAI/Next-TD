@@ -15,7 +15,7 @@ export interface FilePanelPrefs {
   size: number;
 }
 
-const LOCAL_KEY = 'omnyssh-file-panel';
+const LOCAL_KEY = 'next-td-file-panel';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'filePanel';
 

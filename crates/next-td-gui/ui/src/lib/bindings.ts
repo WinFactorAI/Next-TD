@@ -580,7 +580,7 @@ async importApiData(hosts: HostInputDto[], snippets: SnippetDto[], dbConnections
 }
 },
 /**
- * Materializes one synced PEM key: it lands as `~/.ssh/omnyssh-sync-<host>.key`
+ * Materializes one synced PEM key: it lands as `~/.ssh/next-td-sync-<host>.key`
  * with 0600 permissions, written atomically, and a write that would corrupt
  * the file never happens (the PEM shape is checked first). An identical key
  * already on disk is left untouched — its timestamp is not the user's to
@@ -947,7 +947,7 @@ export type HostInputDto = { name: string; hostname: string; user: string; port:
  */
 apiServer?: string | null; monitoring?: MonitorModeDto | null; monitorPort?: number | null; localForwards: LocalForwardDto[]; tunnelAutostart: boolean; forwardAgent: boolean }
 /**
- * Host origin, mirrors `omnyssh_core::ssh::client::HostSource`.
+ * Host origin, mirrors `next_td_core::ssh::client::HostSource`.
  */
 export type HostSourceDto = "sshConfig" | "manual"
 /**
@@ -1033,7 +1033,7 @@ netInBps?: number | null; netOutBps?: number | null; ageSeconds: number }
  */
 export type MetricsUpdated = { hostName: string; metrics: MetricsDto }
 /**
- * How a host is watched, mirrors `omnyssh_core::ssh::client::MonitorMode`
+ * How a host is watched, mirrors `next_td_core::ssh::client::MonitorMode`
  * (tech-gui.md §4.1). `tcpPort` means reachability only — no login, no metrics.
  */
 export type MonitorModeDto = "ssh" | "tcpPort"
@@ -1061,7 +1061,7 @@ export type SearchHitDto = { name: string; path: string; isDir: boolean }
  */
 export type ServiceDto = { kind: ServiceKindDto; metrics: ServiceMetricDto[] }
 /**
- * A service kind detected on a host, mirrors `omnyssh_core::event::ServiceKind`.
+ * A service kind detected on a host, mirrors `next_td_core::event::ServiceKind`.
  * Wire names are lowercase (`docker`, `nginx`, `postgresql`, `redis`, `nodejs`);
  * if the core adds a kind, extend this enum so it is never silently dropped
  * (tech-gui.md §4.1).
@@ -1121,7 +1121,7 @@ origin?: string | null }
  */
 export type SnippetResult = { hostName: string; snippetName: string; ok: boolean; output: string }
 /**
- * Snippet scope, mirrors `omnyssh_core::config::snippets::SnippetScope`. Wire
+ * Snippet scope, mirrors `next_td_core::config::snippets::SnippetScope`. Wire
  * names are lowercase (`global`, `host`).
  */
 export type SnippetScopeDto = "global" | "host"

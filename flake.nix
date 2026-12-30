@@ -21,7 +21,7 @@
         craneLib = crane.mkLib pkgs;
 
         workspaceToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-        crateToml = builtins.fromTOML (builtins.readFile ./crates/omnyssh/Cargo.toml);
+        crateToml = builtins.fromTOML (builtins.readFile ./crates/next-td-tui/Cargo.toml);
 
         workspacePackage = workspaceToml.workspace.package;
         cratePackage = crateToml.package;
@@ -38,7 +38,7 @@
 
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-        omnyssh = craneLib.buildPackage (
+        next-td-tui = craneLib.buildPackage (
           commonArgs
           // {
             inherit cargoArtifacts;
@@ -63,16 +63,16 @@
       in
       {
         checks = {
-          inherit omnyssh;
-          omnyssh-fmt = craneLib.cargoFmt { inherit pname version src; };
-          omnyssh-clippy = craneLib.cargoClippy (
+          inherit next-td-tui;
+          next-td-tui-fmt = craneLib.cargoFmt { inherit pname version src; };
+          next-td-tui-clippy = craneLib.cargoClippy (
             commonArgs
             // {
               inherit cargoArtifacts;
               cargoClippyExtraArgs = "--workspace --all-targets -- --deny warnings";
             }
           );
-          omnyssh-test = craneLib.cargoTest (
+          next-td-tui-test = craneLib.cargoTest (
             commonArgs
             // {
               inherit cargoArtifacts;
@@ -82,14 +82,14 @@
         };
 
         packages = {
-          default = omnyssh;
-          inherit omnyssh;
+          default = next-td-tui;
+          inherit next-td-tui;
         };
 
         apps.default = {
           type = "app";
-          program = "${omnyssh}/bin/next-td-tui";
-          inherit (omnyssh) meta;
+          program = "${next-td-tui}/bin/next-td-tui";
+          inherit (next-td-tui) meta;
         };
 
         devShells.default = craneLib.devShell {

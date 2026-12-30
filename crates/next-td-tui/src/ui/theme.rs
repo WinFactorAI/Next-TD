@@ -18,7 +18,7 @@
 
 use ratatui::style::Color;
 
-use omnyssh_core::ssh::metrics::{threshold_level, ThresholdLevel};
+use next_td_core::ssh::metrics::{threshold_level, ThresholdLevel};
 
 /// Returns the display colour for a metric percentage.
 ///

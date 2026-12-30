@@ -116,7 +116,7 @@ function createSizeStore(
 }
 
 export const sqlExplorerWidth = createSizeStore(
-  'omnyssh-sql-explorer-width',
+  'next-td-sql-explorer-width',
   'sqlExplorerWidth',
   EXPLORER_MIN,
   EXPLORER_MAX,
@@ -124,7 +124,7 @@ export const sqlExplorerWidth = createSizeStore(
 );
 
 export const sqlResultsHeight = createSizeStore(
-  'omnyssh-sql-results-height',
+  'next-td-sql-results-height',
   'sqlResultsHeight',
   RESULTS_MIN,
   RESULTS_MAX,

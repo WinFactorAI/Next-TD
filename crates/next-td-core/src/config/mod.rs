@@ -1,8 +1,8 @@
 //! Application configuration modules.
 //!
-//! - [`app_config`]  — main `~/.config/omnyssh/config.toml`
+//! - [`app_config`]  — main `~/.config/next-td/config.toml`
 //! - [`ssh_config`]  — parser for `~/.ssh/config`
-//! - [`snippets`]    — `~/.config/omnyssh/snippets.toml`
+//! - [`snippets`]    — `~/.config/next-td/snippets.toml`
 //!
 //! Top-level functions in this module handle loading and persisting the
 //! host list (`hosts.toml`).
@@ -28,7 +28,7 @@ struct HostsFile {
     hosts: Vec<Host>,
 }
 
-/// Loads manually-added hosts from `~/.config/omnyssh/hosts.toml`.
+/// Loads manually-added hosts from `~/.config/next-td/hosts.toml`.
 ///
 /// Returns an empty `Vec` if the file does not exist yet.
 ///
@@ -51,7 +51,7 @@ pub fn load_hosts() -> anyhow::Result<Vec<Host>> {
 }
 
 /// Persists the manually-added hosts (source == `Manual`) to
-/// `~/.config/omnyssh/hosts.toml`.
+/// `~/.config/next-td/hosts.toml`.
 ///
 /// SSH-config-derived hosts are intentionally **not** written — they are
 /// re-imported from `~/.ssh/config` on every startup.

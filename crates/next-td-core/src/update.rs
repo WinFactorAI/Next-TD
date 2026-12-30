@@ -15,8 +15,10 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 use tar::Archive;
 
-/// GitHub repository that hosts Next-TD releases.
-const REPO: &str = "timhartmann7/omnyssh";
+/// Gitea server that hosts Next-TD releases.
+const HOST: &str = "git.chusentech.com";
+/// `owner/name` of the release repository on that server.
+const REPO: &str = "chusen/next-td";
 /// Timeout applied to every network request the updater makes.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 /// Target triple this binary was built for (provided by `build.rs`).
@@ -65,9 +67,9 @@ impl InstallMethod {
     pub fn upgrade_command(self) -> Option<&'static str> {
         match self {
             Self::Manual => None,
-            Self::Homebrew => Some("brew upgrade omnyssh"),
-            Self::Cargo => Some("cargo install omnyssh --force"),
-            Self::Nix => Some("nix profile upgrade omnyssh"),
+            Self::Homebrew => Some("brew upgrade next-td"),
+            Self::Cargo => Some("cargo install next-td-tui --force"),
+            Self::Nix => Some("nix profile upgrade next-td-tui"),
         }
     }
 }
@@ -94,7 +96,7 @@ pub struct UpdateInfo {
 impl UpdateInfo {
     /// URL of the release page, shown when the app cannot self-update.
     pub fn release_url(&self) -> String {
-        format!("https://github.com/{REPO}/releases/tag/{}", self.tag)
+        format!("https://{HOST}/{REPO}/releases/tag/{}", self.tag)
     }
 }
 
@@ -143,7 +145,7 @@ struct GithubRelease {
 
 /// Fetches the `tag_name` of the latest (non-prerelease) GitHub release.
 async fn fetch_latest_tag() -> Result<String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let url = format!("https://{HOST}/api/v1/repos/{REPO}/releases/latest");
     let release: GithubRelease = http_client()?
         .get(&url)
         .send()
@@ -167,7 +169,7 @@ async fn fetch_latest_tag() -> Result<String> {
 /// Only valid when [`UpdateInfo::can_self_update`] is `true`.
 pub async fn perform_update(info: &UpdateInfo) -> Result<()> {
     let archive_name = format!("next-td-tui-{BUILD_TARGET}.tar.gz");
-    let base = format!("https://github.com/{REPO}/releases/download/{}", info.tag);
+    let base = format!("https://{HOST}/{REPO}/releases/download/{}", info.tag);
     let client = http_client()?;
 
     let archive = download_bytes(&client, &format!("{base}/{archive_name}"))
@@ -187,7 +189,7 @@ pub async fn perform_update(info: &UpdateInfo) -> Result<()> {
 /// Builds the shared HTTP client. GitHub requires a `User-Agent` header.
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent(concat!("omnyssh/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("next-td/", env!("CARGO_PKG_VERSION")))
         .timeout(HTTP_TIMEOUT)
         .build()
         .context("failed to build HTTP client")
@@ -311,7 +313,7 @@ mod tests {
         let cases = [
             ("/home/u/.cargo/bin/next-td-tui", InstallMethod::Cargo),
             (
-                "/opt/homebrew/Cellar/omnyssh/1.0.1/bin/next-td-tui",
+                "/opt/homebrew/Cellar/next-td/1.0.1/bin/next-td-tui",
                 InstallMethod::Homebrew,
             ),
             (
@@ -319,7 +321,7 @@ mod tests {
                 InstallMethod::Homebrew,
             ),
             (
-                "/nix/store/abc-omnyssh-1.0.1/bin/next-td-tui",
+                "/nix/store/abc-next-td-1.0.1/bin/next-td-tui",
                 InstallMethod::Nix,
             ),
             ("/usr/local/bin/next-td-tui", InstallMethod::Manual),

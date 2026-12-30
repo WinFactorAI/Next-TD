@@ -2,16 +2,16 @@
 //! Ignored by default so CI and `cargo test` never need a server; run with:
 //!
 //! ```text
-//! OMNYSSH_API_URL=http://localhost:8088 \
-//! OMNYSSH_API_TOKEN=ntpat_… \
-//! cargo test -p omnyssh-core --test assets_api_live -- --ignored --nocapture
+//! NEXT_TD_API_URL=http://localhost:8088 \
+//! NEXT_TD_API_TOKEN=ntpat_… \
+//! cargo test -p next-td-core --test assets_api_live -- --ignored --nocapture
 //! ```
 
-use omnyssh_core::assets_api::ApiClient;
+use next_td_core::assets_api::ApiClient;
 
 fn config() -> Option<(String, String)> {
-    let url = std::env::var("OMNYSSH_API_URL").ok()?;
-    let token = std::env::var("OMNYSSH_API_TOKEN").ok()?;
+    let url = std::env::var("NEXT_TD_API_URL").ok()?;
+    let token = std::env::var("NEXT_TD_API_TOKEN").ok()?;
     if url.is_empty() || token.is_empty() {
         None
     } else {
@@ -20,10 +20,10 @@ fn config() -> Option<(String, String)> {
 }
 
 #[tokio::test]
-#[ignore = "needs a live API server via OMNYSSH_API_URL/OMNYSSH_API_TOKEN"]
+#[ignore = "needs a live API server via NEXT_TD_API_URL/NEXT_TD_API_TOKEN"]
 async fn ping_fetch_assets_and_commands() {
     let Some((url, token)) = config() else {
-        panic!("set OMNYSSH_API_URL and OMNYSSH_API_TOKEN to run the live smoke");
+        panic!("set NEXT_TD_API_URL and NEXT_TD_API_TOKEN to run the live smoke");
     };
     let client = ApiClient::new(&url, &token).expect("url");
 
@@ -61,10 +61,10 @@ async fn ping_fetch_assets_and_commands() {
 }
 
 #[tokio::test]
-#[ignore = "needs a live API server via OMNYSSH_API_URL/OMNYSSH_API_TOKEN"]
+#[ignore = "needs a live API server via NEXT_TD_API_URL/NEXT_TD_API_TOKEN"]
 async fn bad_token_is_an_auth_error() {
     let Some((url, _)) = config() else {
-        panic!("set OMNYSSH_API_URL and OMNYSSH_API_TOKEN to run the live smoke");
+        panic!("set NEXT_TD_API_URL and NEXT_TD_API_TOKEN to run the live smoke");
     };
     let client = ApiClient::new(&url, "ntpat_definitely-wrong").expect("url");
     let err = client.ping().await.expect_err("wrong token must fail");

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to OmnySSH are documented in this file.
+All notable changes to Next-TD are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versions follow [Semantic Versioning](https://semver.org/).
@@ -8,6 +8,9 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ---
 
 ## Unreleased
+
+### Changed
+- **The omnyssh naming is gone.** Every remaining surface that still carried the old project name carries the new one: the crates are `next-td-core`, `next-td-tui` and `next-td-gui` (directories, package names, and the `omnyssh_core::` import paths across all frontends), the desktop app's bundle identifier is `com.chusentech.nexttd`, the browser-side localStorage keys are `next-td-*`, the close guard is `__nextTdAsksOnClose`, the Linux AppImage command is `next-td`, and the app's update check, self-updater, installer and every download URL point at the project's own Gitea (`git.chusentech.com/chusen/next-td`) instead of the upstream GitHub repo — until a release exists there the updater reports nothing, exactly as it does on a network error. Files the app writes outside its own directories follow the package: generated keys are `next_td_<host>_ed25519` (comment `next-td-<host>`), sync-imported keys land at `~/.ssh/next-td-sync-<host>.key`, the key-setup backup on a server is `sshd_config.next_td_backup.<timestamp>` (the rollback looks for that name), log files are `next-td.log.*`, and the probe markers parsed off remote hosts are `===NEXT_TD:<section>===`. Unlike the earlier rename below, this one moves data: the config directory is `~/.config/next-td/` on Linux, `~/Library/Application Support/next-td/` on macOS, `%APPDATA%\next-td\` on Windows (the omnyssh sibling before), and the desktop preference store and window state live under the new identifier. Nothing is migrated automatically — copy the old directory across by hand (`cp -a`) or start fresh; keys and backups written before the rename stay where they are, still valid, just no longer discovered by the reuse check.
 
 ### Features
 - **Remote files are found by typing, not by clicking.** Both remote panes — the file tab's and the terminal's docked panel — gain a filter box: characters typed narrow the listing in place, ranked by an fzf-style fuzzy score (consecutive runs beat scattered letters, word starts beat middles, the basename outranks the path around it), with zero round trips. The box's search button goes further: one `find` pipeline runs on the server under the current folder, walking subfolders recursively (`node_modules` and `.git` pruned, `-xdev` keeps the walk on one filesystem, `head` caps the walk the moment enough hits are found), and the type-marked hits list with their full paths — click a directory to navigate into it, a file to open it in the viewer. The user's root and fragment travel as positional shell arguments, never inside the script text, so neither quoting nor content can break out; a new search supersedes a slow one, and moving the listing returns the pane to browsing.

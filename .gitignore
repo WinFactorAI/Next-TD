@@ -15,12 +15,12 @@ demo.tape
 
 # GUI: node + Tauri build outputs, updater signing key.
 node_modules/
-crates/omnyssh-gui/gen/
-crates/omnyssh-gui/ui/build/
-crates/omnyssh-gui/ui/.svelte-kit/
-crates/omnyssh-gui/ui/test-results/
-crates/omnyssh-gui/ui/playwright-report/
-crates/omnyssh-gui/ui/playwright/.cache/
+crates/next-td-gui/gen/
+crates/next-td-gui/ui/build/
+crates/next-td-gui/ui/.svelte-kit/
+crates/next-td-gui/ui/test-results/
+crates/next-td-gui/ui/playwright-report/
+crates/next-td-gui/ui/playwright/.cache/
 *.tauri.key
 .mimosa
 .zcode

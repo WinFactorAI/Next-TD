@@ -92,14 +92,14 @@ import { monitorWidth } from '$lib/stores/monitorWidth';
         if (disposed) return off();
         stopClose = off;
         // The backend's liveness probe reads this before it trusts the page with a close.
-        (window as { __omnysshAsksOnClose?: boolean }).__omnysshAsksOnClose = true;
+        (window as { __nextTdAsksOnClose?: boolean }).__nextTdAsksOnClose = true;
       })
       .catch(() => {});
     return () => {
       disposed = true;
       stop?.();
       stopClose?.();
-      delete (window as { __omnysshAsksOnClose?: boolean }).__omnysshAsksOnClose;
+      delete (window as { __nextTdAsksOnClose?: boolean }).__nextTdAsksOnClose;
       stopRefresh();
       stopTray();
     };

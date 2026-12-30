@@ -43,8 +43,8 @@ use commands::terminal::{
 use commands::tray::set_tray_behavior;
 use commands::tunnels::{tunnel_start, tunnel_stop};
 use commands::update::{check_update, install_update, load_update_config, save_update_config};
-use omnyssh_core::event::{CoreEvent, SessionId};
-use omnyssh_core::ssh::pty::PtyManager;
+use next_td_core::event::{CoreEvent, SessionId};
+use next_td_core::ssh::pty::PtyManager;
 use state::GuiState;
 use tauri::webview::PageLoadEvent;
 use tauri::Manager;
@@ -80,7 +80,7 @@ const _: () = assert!(RENDER_HEAL_DEADLINE.as_secs() > REVEAL_FALLBACK.as_secs()
 /// Marks the child of a software-rendering retry so it can only ever happen once.
 /// Exporting it by hand disables the retry — the intended escape hatch.
 #[cfg(all(target_os = "linux", not(debug_assertions)))]
-const RETRY_MARKER: &str = "OMNYSSH_SOFTWARE_RENDER_RETRY";
+const RETRY_MARKER: &str = "NEXT_TD_SOFTWARE_RENDER_RETRY";
 
 /// What the window-state plugin is allowed to restore. Geometry only: it applies every
 /// flag from `on_window_ready`, before the page exists, and only sizing and moving leave
@@ -400,7 +400,7 @@ fn main() {
             // immediately. A load failure here is non-fatal — the frontend's
             // `reload_hosts` re-attempts and surfaces the error (tech-gui.md §3.4).
             let gui_state = GuiState::new(engine_tx, pty);
-            if let Ok(hosts) = omnyssh_core::config::load_all_hosts() {
+            if let Ok(hosts) = next_td_core::config::load_all_hosts() {
                 gui_state.set_hosts(hosts);
             }
             app.manage(gui_state);
@@ -435,7 +435,7 @@ mod tests {
     /// without mutating the tracked file (tech-gui.md §0.2 acceptance, §3.3).
     #[test]
     fn committed_bindings_are_in_sync() {
-        let tmp = std::env::temp_dir().join(format!("omnyssh-bindings-{}.ts", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("next-td-bindings-{}.ts", std::process::id()));
         export_bindings(&tmp);
         let generated = std::fs::read_to_string(&tmp).expect("read fresh bindings");
         let _ = std::fs::remove_file(&tmp);

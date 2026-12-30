@@ -29,7 +29,7 @@ export interface ApiServerEntry {
   kind: ApiServerKind;
 }
 
-const LOCAL_KEY = 'omnyssh-api-servers';
+const LOCAL_KEY = 'next-td-api-servers';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'apiServers';
 

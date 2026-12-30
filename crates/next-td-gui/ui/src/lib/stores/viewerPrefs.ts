@@ -3,7 +3,7 @@ import { writable } from 'svelte/store';
 // The file viewer's preferences (tech-gui.md §4.2's "UI prefs use
 // tauri-plugin-store directly"). A localStorage mirror keeps the first paint
 // right off Tauri; `wrap` soft-wraps long log/config lines in the editor.
-const LOCAL_KEY = 'omnyssh-viewer-prefs';
+const LOCAL_KEY = 'next-td-viewer-prefs';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'viewerPrefs';
 

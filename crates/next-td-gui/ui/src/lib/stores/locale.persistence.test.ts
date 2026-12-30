@@ -38,11 +38,11 @@ describe('locale canonical persistence', () => {
     const locale = await freshLocale();
     locale.set('zh-CN');
     expect(document.documentElement.lang).toBe('zh-CN');
-    expect(localStorage.getItem('omnyssh-locale')).toBe('zh-CN');
+    expect(localStorage.getItem('next-td-locale')).toBe('zh-CN');
   });
 
   it('seeds from the localStorage mirror without the canonical store', async () => {
-    localStorage.setItem('omnyssh-locale', 'zh-CN');
+    localStorage.setItem('next-td-locale', 'zh-CN');
     const locale = await freshLocale();
     let seen: string | undefined;
     locale.subscribe((v) => (seen = v))();
@@ -55,7 +55,7 @@ describe('locale canonical persistence', () => {
     await locale.hydrate();
     expect(document.documentElement.lang).toBe('zh-CN');
     // Mirror must be rewritten or the next boot script repaints the stale locale.
-    expect(localStorage.getItem('omnyssh-locale')).toBe('zh-CN');
+    expect(localStorage.getItem('next-td-locale')).toBe('zh-CN');
   });
 
   it('hydrate does not clobber a fresh user toggle', async () => {

@@ -10,7 +10,7 @@ export interface TrayBehavior {
   closeToTray: boolean;
 }
 
-const LOCAL_KEY = 'omnyssh-tray';
+const LOCAL_KEY = 'next-td-tray';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'tray';
 const OFF: TrayBehavior = { minimizeToTray: false, closeToTray: false };

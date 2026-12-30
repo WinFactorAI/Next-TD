@@ -28,7 +28,7 @@ describe('apiServers store', () => {
     expect(get(servers)[0].name).toBe('Ops');
     // The kind routes synced commands (db → SQL scripts); it must ride along.
     expect(get(servers)[0].kind).toBe('db');
-    expect(localStorage.getItem('omnyssh-api-servers')).toContain('ntpat_x');
+    expect(localStorage.getItem('next-td-api-servers')).toContain('ntpat_x');
     await vi.waitFor(() => {
       expect(backend.set).toHaveBeenCalledWith('apiServers', get(servers));
       expect(backend.save).toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe('apiServers store', () => {
     servers.move(a, 2);
     expect(get(servers).map((s) => s.name)).toEqual(['B', 'C', 'A']);
     expect(get(servers)[2].id).toBe(a);
-    expect(JSON.parse(localStorage.getItem('omnyssh-api-servers')!)?.map((s: { name: string }) => s.name)).toEqual(['B', 'C', 'A']);
+    expect(JSON.parse(localStorage.getItem('next-td-api-servers')!)?.map((s: { name: string }) => s.name)).toEqual(['B', 'C', 'A']);
     await vi.waitFor(() => expect(backend.save).toHaveBeenCalled());
 
     // Out-of-range clamps; unknown ids and no-op moves keep the list.
@@ -79,7 +79,7 @@ describe('apiServers store', () => {
 
   it('seeds from the localStorage mirror', async () => {
     localStorage.setItem(
-      'omnyssh-api-servers',
+      'next-td-api-servers',
       JSON.stringify([{ id: 'x', name: 'Seed', url: 'http://s', token: 't', defaultUser: 'ops' }])
     );
     const servers = await fresh();

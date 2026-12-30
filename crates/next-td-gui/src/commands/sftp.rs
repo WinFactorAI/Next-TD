@@ -7,10 +7,10 @@
 use tauri::{AppHandle, State};
 use tokio::sync::mpsc;
 
-use omnyssh_core::event::CoreEvent;
-use omnyssh_core::ssh::identity;
-use omnyssh_core::ssh::password::Prompter;
-use omnyssh_core::ssh::sftp::{
+use next_td_core::event::CoreEvent;
+use next_td_core::ssh::identity;
+use next_td_core::ssh::password::Prompter;
+use next_td_core::ssh::sftp::{
     list_local_dir as core_list_local_dir, local_roots,
     preview_local_file as core_preview_local_file, SftpCommand, SftpManager,
 };
@@ -46,7 +46,7 @@ pub async fn sftp_open(
     let manager = match SftpManager::connect(&host, tx, prompter).await {
         Ok(manager) => manager,
         Err(e) => {
-            if let Some(path) = omnyssh_core::ssh::session::passphrase_required(&e) {
+            if let Some(path) = next_td_core::ssh::session::passphrase_required(&e) {
                 identity::ask_passphrase(&state.engine_sender(), &host_name, path).await;
             }
             // The whole chain: the core wraps the cause in "SFTP SSH connect".

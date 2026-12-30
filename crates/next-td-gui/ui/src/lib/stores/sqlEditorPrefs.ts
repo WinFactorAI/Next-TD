@@ -7,7 +7,7 @@ import { writable } from 'svelte/store';
 // with the terminal's card: one mono vocabulary, two surfaces.
 import { FONT_PRESETS, FONT_SIZES, MIN_FONT_SIZE, MAX_FONT_SIZE } from './terminalPrefs';
 
-const LOCAL_KEY = 'omnyssh-sql-editor-prefs';
+const LOCAL_KEY = 'next-td-sql-editor-prefs';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'sqlEditorPrefs';
 

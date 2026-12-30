@@ -12,7 +12,7 @@ import {
   type TerminalOverride
 } from './terminalPrefs';
 
-const LOCAL_KEY = 'omnyssh-terminal-overrides';
+const LOCAL_KEY = 'next-td-terminal-overrides';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'terminalOverrides';
 

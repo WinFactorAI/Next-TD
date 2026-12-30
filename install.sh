@@ -1,6 +1,6 @@
 #!/bin/sh
 # Next-TD installation script
-# Usage: curl -fsSL https://raw.githubusercontent.com/timhartmann7/omnyssh/main/install.sh | sh
+# Usage: curl -fsSL https://git.chusentech.com/chusen/next-td/raw/main/install.sh | sh
 
 set -e
 
@@ -11,8 +11,9 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# GitHub repository
-REPO="timhartmann7/omnyssh"
+# Gitea repository
+SERVER="https://git.chusentech.com"
+REPO="chusen/next-td"
 BINARY_NAME="next-td-tui"
 
 # Print colored messages
@@ -99,15 +100,15 @@ get_latest_release() {
     print_info "Fetching latest release version..."
 
     # Try using curl first, then wget.
-    # GitHub may return compact (single-line) JSON, so the regex must anchor
+    # The API may return compact (single-line) JSON, so the regex must anchor
     # on the "tag_name" field — otherwise a greedy match captures the last
     # quoted string on the line (e.g. inside the release body).
     TAG_RE='s/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/'
     if command -v curl >/dev/null 2>&1; then
-        VERSION=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | \
+        VERSION=$(curl -fsSL "${SERVER}/api/v1/repos/$REPO/releases/latest" | \
                   tr ',' '\n' | grep '"tag_name":' | sed -E "$TAG_RE")
     elif command -v wget >/dev/null 2>&1; then
-        VERSION=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" | \
+        VERSION=$(wget -qO- "${SERVER}/api/v1/repos/$REPO/releases/latest" | \
                   tr ',' '\n' | grep '"tag_name":' | sed -E "$TAG_RE")
     else
         print_error "Neither curl nor wget found. Please install one of them."
@@ -132,7 +133,7 @@ download_and_install() {
         ARCHIVE_EXT="tar.gz"
     fi
 
-    DOWNLOAD_URL="https://github.com/$REPO/releases/download/$VERSION/${ARCHIVE_NAME}.${ARCHIVE_EXT}"
+    DOWNLOAD_URL="${SERVER}/$REPO/releases/download/$VERSION/${ARCHIVE_NAME}.${ARCHIVE_EXT}"
 
     print_info "Downloading from: $DOWNLOAD_URL"
 
@@ -151,7 +152,7 @@ download_and_install() {
     fi
 
     # Verify download integrity
-    SHA_URL="https://github.com/$REPO/releases/download/$VERSION/SHA256SUMS"
+    SHA_URL="${SERVER}/$REPO/releases/download/$VERSION/SHA256SUMS"
     echo "Verifying checksum..."
     # Pick whichever checksum tool is present: sha256sum on Linux, shasum on macOS.
     if command -v sha256sum >/dev/null 2>&1; then
@@ -262,7 +263,7 @@ install_man_page() {
 
     print_info "Installing man page..."
 
-    MAN_URL="https://raw.githubusercontent.com/$REPO/$VERSION/doc/next-td-tui.1"
+    MAN_URL="${SERVER}/$REPO/raw/$VERSION/doc/next-td-tui.1"
     if [ "$IS_TERMUX" = "1" ]; then
         MAN_DIR="$PREFIX/share/man/man1"
     else
@@ -295,7 +296,7 @@ install_man_page() {
 # Args: <asset-name>. On success sets $ASSET_PATH to the file; returns 1 on failure.
 download_release_asset() {
     _name="$1"
-    _url="https://github.com/$REPO/releases/download/$VERSION/$_name"
+    _url="${SERVER}/$REPO/releases/download/$VERSION/$_name"
     ASSET_PATH="$TMP_DIR/$_name"
     print_info "Downloading $_name..."
     if command -v curl >/dev/null 2>&1; then
@@ -313,7 +314,7 @@ download_release_asset() {
     fi
     if [ -z "$_sha_check" ]; then
         print_warning "no sha256 tool found — skipping verification"
-    elif curl -fsSL "https://github.com/$REPO/releases/download/$VERSION/SHA256SUMS" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
+    elif curl -fsSL "${SERVER}/$REPO/releases/download/$VERSION/SHA256SUMS" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
         (cd "$TMP_DIR" && grep " ${_name}\$" SHA256SUMS | $_sha_check) || {
             print_error "Checksum verification failed for $_name"
             return 1
@@ -403,11 +404,14 @@ install_gui_macos() {
 # Removes an AppImage install this script left behind. A native package brings its
 # own binary and menu entry under different names, so an earlier AppImage survives as
 # a second, older launcher — and $INSTALL_DIR precedes /usr/bin on the default PATH,
-# so `omnyssh` on the command line keeps running it.
+# so the launcher keeps winning on the command line. Covers both the current
+# `next-td` name and the `omnyssh` one installs before the rename left behind.
 drop_appimage_install() {
-    sudo rm -f "$INSTALL_DIR/omnyssh" 2>/dev/null || true
-    rm -f "$HOME/.local/share/applications/omnyssh.desktop" 2>/dev/null || true
-    rm -f "$HOME/.local/share/icons/omnyssh.png" 2>/dev/null || true
+    sudo rm -f "$INSTALL_DIR/omnyssh" "$INSTALL_DIR/next-td" 2>/dev/null || true
+    rm -f "$HOME/.local/share/applications/omnyssh.desktop" \
+          "$HOME/.local/share/applications/next-td.desktop" 2>/dev/null || true
+    rm -f "$HOME/.local/share/icons/omnyssh.png" \
+          "$HOME/.local/share/icons/next-td.png" 2>/dev/null || true
 }
 
 install_gui_linux() {
@@ -461,7 +465,7 @@ install_gui_linux() {
 
     download_release_asset "$GUI_ASSET" || return 1
     APPIMAGE="$ASSET_PATH"
-    TARGET_BIN="$INSTALL_DIR/omnyssh"
+    TARGET_BIN="$INSTALL_DIR/next-td"
     print_info "Installing the AppImage to $TARGET_BIN..."
     # Guarded rather than left to `set -e`: the caller runs this inside an `if`, which
     # suspends errexit, and an AppImage that is not executable installs to silence.
@@ -476,14 +480,14 @@ install_gui_linux() {
     APPS_DIR="$HOME/.local/share/applications"
     ICON_DIR="$HOME/.local/share/icons"
     mkdir -p "$APPS_DIR" "$ICON_DIR"
-    curl -fsSL "https://raw.githubusercontent.com/$REPO/$VERSION/crates/omnyssh-gui/icons/128x128.png" \
-        -o "$ICON_DIR/omnyssh.png" 2>/dev/null || true
-    cat > "$APPS_DIR/omnyssh.desktop" <<EOF
+    curl -fsSL "${SERVER}/$REPO/raw/$VERSION/crates/next-td-gui/icons/128x128.png" \
+        -o "$ICON_DIR/next-td.png" 2>/dev/null || true
+    cat > "$APPS_DIR/next-td.desktop" <<EOF
 [Desktop Entry]
 Name=Next-TD
 Comment=SSH dashboard, terminal, and SFTP file manager
 Exec=$TARGET_BIN
-Icon=omnyssh
+Icon=next-td
 Type=Application
 Categories=Utility;Network;
 Terminal=false
@@ -514,16 +518,16 @@ Usage: install.sh [--gui | --tui | --both]
   --tui    Install the terminal app 'next-td-tui'
   --both   Install both
 
-Environment: OMNYSSH_INSTALL=gui|tui|both has the same effect.
+Environment: NEXT_TD_INSTALL=gui|tui|both has the same effect.
 Piped runs (curl | sh) default to --gui; pick another with:
   curl -fsSL .../install.sh | sh -s -- --tui
 EOF
 }
 
-# Decide what to install: CLI flag > OMNYSSH_INSTALL env > interactive prompt >
-# 'gui' default (the flagship app; the TUI has its own cargo/brew/nix channels).
+# Decide what to install: CLI flag > NEXT_TD_INSTALL env > interactive prompt >
+# 'gui' default (the flagship app; the TUI has its own cargo/nix channels).
 select_components() {
-    COMPONENTS="${OMNYSSH_INSTALL:-}"
+    COMPONENTS="${NEXT_TD_INSTALL:-}"
     while [ $# -gt 0 ]; do
         case "$1" in
             --tui) COMPONENTS="tui" ;;
@@ -602,9 +606,9 @@ main() {
     print_success "Installation complete!"
     echo ""
     case "$PLATFORM" in
-        apple-darwin)    CONFIG_DIR="~/Library/Application Support/omnyssh/" ;;
-        pc-windows-msvc) CONFIG_DIR="%APPDATA%\\omnyssh\\" ;;
-        *)               CONFIG_DIR="~/.config/omnyssh/" ;;
+        apple-darwin)    CONFIG_DIR="~/Library/Application Support/next-td/" ;;
+        pc-windows-msvc) CONFIG_DIR="%APPDATA%\\next-td\\" ;;
+        *)               CONFIG_DIR="~/.config/next-td/" ;;
     esac
 
     print_info "Next steps:"
@@ -616,7 +620,7 @@ main() {
     if [ "$COMPONENTS" = "gui" ] || [ "$COMPONENTS" = "both" ]; then
         print_info "  • Launch the Next-TD desktop app from your applications menu"
     fi
-    print_info "  • Visit https://github.com/$REPO for more info"
+    print_info "  • Visit $SERVER/$REPO for more info"
     echo ""
 }
 

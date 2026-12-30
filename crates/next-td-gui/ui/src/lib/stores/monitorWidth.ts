@@ -4,7 +4,7 @@ import { get, writable } from 'svelte/store';
 // resizes it, remembered across restarts like the dock's pin (./monitorPanel).
 // A drag's live updates stay in memory; `commitSize` is the pointer-up, one
 // write instead of per pixel.
-const LOCAL_KEY = 'omnyssh-monitor-width';
+const LOCAL_KEY = 'next-td-monitor-width';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'monitorWidth';
 

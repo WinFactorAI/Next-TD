@@ -6,18 +6,13 @@
 
 <img src="assets/gui.webp" alt="Next-TD GUI dashboard" width="900">
 
-[![Downloads](https://img.shields.io/github/downloads/timhartmann7/omnyssh/total?label=total%20installs&color=2ea44f)](https://github.com/timhartmann7/omnyssh/releases)
-[![Latest release](https://img.shields.io/github/v/release/timhartmann7/omnyssh?label=latest)](https://github.com/timhartmann7/omnyssh/releases/latest)
-[![Stars](https://img.shields.io/github/stars/timhartmann7/omnyssh?style=flat)](https://github.com/timhartmann7/omnyssh/stargazers)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Build](https://img.shields.io/github/actions/workflow/status/timhartmann7/omnyssh/ci.yml?branch=main)](https://github.com/timhartmann7/omnyssh/actions)
 
 **[Install](#install)** •
 **[Features](#features)** •
 **[SSH keys](#ssh-key-setup)** •
 **[Comparison](#comparison)** •
-**[TUI version](#the-tui-version)** •
-**[Telegram](#dev-notes)**
+**[TUI version](#the-tui-version)**
 
 </div>
 
@@ -28,10 +23,10 @@
 One command on macOS and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/timhartmann7/omnyssh/main/install.sh | sh
+curl -fsSL https://git.chusentech.com/chusen/next-td/raw/main/install.sh | sh
 ```
 
-The script detects your OS and architecture and installs the latest desktop build — into `/Applications` on macOS, your app menu on Linux. Want the terminal app instead, or both? `curl … | sh -s -- --tui` (or `--both`). Prefer clicking? Grab the file for your platform from [**Releases**](https://github.com/timhartmann7/omnyssh/releases/latest).
+The script detects your OS and architecture and installs the latest desktop build — into `/Applications` on macOS, your app menu on Linux. Want the terminal app instead, or both? `curl … | sh -s -- --tui` (or `--both`). Prefer clicking? Grab the file for your platform from [**Releases**](https://git.chusentech.com/chusen/next-td/releases/latest).
 
 | Platform | File |
 |----------|------|
@@ -85,7 +80,7 @@ Pick a host you added yourself that has no key configured, hit **Set up SSH key*
 
 Before touching `sshd_config` it saves a backup on the server. If any step fails, it restores the backup and leaves your access exactly as it was. Your private key never leaves your machine, and nothing gets sent anywhere except the server you chose.
 
-The code lives in [`crates/omnyssh-core/src/ssh/key_setup.rs`](crates/omnyssh-core/src/ssh/key_setup.rs). Read it before you point this at production. That is the whole point of shipping it open source.
+The code lives in [`crates/next-td-core/src/ssh/key_setup.rs`](crates/next-td-core/src/ssh/key_setup.rs). Read it before you point this at production. That is the whole point of shipping it open source.
 
 Keys with a passphrase work too. When a key is encrypted, Next-TD asks for its passphrase once and keeps it in memory until you quit; it is never written to disk. On macOS and Linux a key already loaded in `ssh-agent` is used without asking. The host **Password** field is the server login password, not a key passphrase.
 
@@ -118,25 +113,19 @@ Next-TD started in the terminal, and the TUI is still here, still maintained, st
 
 ![Demo](assets/demo.gif)
 
-Same engine underneath: the repo is a cargo workspace where `crates/omnyssh-core` holds the logic and the frontends sit on top. Dashboard, SFTP, snippets, multi session tabs, fuzzy search, plus four themes (`default`, `dracula`, `nord`, `gruvbox`) and remappable keys in `config.toml`.
-
-[![Crates.io](https://img.shields.io/crates/v/omnyssh.svg)](https://crates.io/crates/omnyssh)
-[![Crates downloads](https://img.shields.io/crates/d/omnyssh.svg)](https://crates.io/crates/omnyssh)
+Same engine underneath: the repo is a cargo workspace where `crates/next-td-core` holds the logic and the frontends sit on top. Dashboard, SFTP, snippets, multi session tabs, fuzzy search, plus four themes (`default`, `dracula`, `nord`, `gruvbox`) and remappable keys in `config.toml`.
 
 ```bash
-# cargo
-cargo install omnyssh
-
-# homebrew
-brew install timhartmann7/tap/omnyssh
+# cargo — build from source
+cargo install --git https://git.chusentech.com/chusen/next-td.git next-td-tui
 
 # nix
-nix run github:timhartmann7/omnyssh
+nix run git+https://git.chusentech.com/chusen/next-td
 ```
 
 Then run `next-td-tui`. Press `a` to add a host, `/` to search, `g` to group by tag, `?` for help, `Shift+K` to set up keys on the selected host.
 
-Prebuilt TUI binaries for Linux, macOS, Windows and Termux live on the [Releases](https://github.com/timhartmann7/omnyssh/releases) page under the `next-td-tui-*` files. Config sits in `~/.config/omnyssh/` on Linux, `~/Library/Application Support/omnyssh/` on macOS, `%APPDATA%\omnyssh\` on Windows. Your `~/.ssh/config` is read at startup and never written to.
+Prebuilt TUI binaries for Linux, macOS, Windows and Termux live on the [Releases](https://git.chusentech.com/chusen/next-td/releases) page under the `next-td-tui-*` files. Config sits in `~/.config/next-td/` on Linux, `~/Library/Application Support/next-td/` on macOS, `%APPDATA%\next-td\` on Windows. Your `~/.ssh/config` is read at startup and never written to.
 
 Full options, keybindings and config examples: `man next-td-tui`.
 
@@ -150,14 +139,6 @@ Full options, keybindings and config examples: `man next-td-tui`.
 
 ---
 
-## Dev notes
-
-I write about what I am building on Telegram. Release notes, work in progress screenshots, benchmarks, and the things that broke on the way there. Usually before they show up anywhere else.
-
-### 👉 [**t.me/timhartmanndev**](https://t.me/timhartmanndev)
-
----
-
 ## Contributing
 
 Pull requests welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the conventions and the checklist. Open an issue first if you plan something big, so we do not both build it.
@@ -165,21 +146,20 @@ Pull requests welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the con
 Workspace layout:
 
 ```
-crates/omnyssh-core   engine, frontend agnostic
-crates/omnyssh        TUI application (binary: next-td-tui)
-crates/omnyssh-gui    Tauri desktop application
+crates/next-td-core   engine, frontend agnostic
+crates/next-td-tui    TUI application (binary: next-td-tui)
+crates/next-td-gui    Tauri desktop application
 ```
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](LICENSE). Based on [omnyssh](https://github.com/timhartmann7/omnyssh) by Tim Hartmann.
 
 <div align="center">
 
 ### ⭐ Star the repo if Next-TD saved you a terminal tab
 
-[Report a bug](https://github.com/timhartmann7/omnyssh/issues) •
-[Request a feature](https://github.com/timhartmann7/omnyssh/issues) •
-[Discussions](https://github.com/timhartmann7/omnyssh/discussions)
+[Report a bug](https://git.chusentech.com/chusen/next-td/issues) •
+[Request a feature](https://git.chusentech.com/chusen/next-td/issues)
 
 </div>

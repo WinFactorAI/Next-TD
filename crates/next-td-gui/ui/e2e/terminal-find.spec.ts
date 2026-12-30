@@ -43,7 +43,7 @@ async function boot(page: Page): Promise<void> {
               const chId = (args.onOutput as { id: number }).id;
               const sid = ++nextSession;
               sessionChannel[sid] = chId;
-              setTimeout(() => sendToChannel(chId, 'omnyssh-ready> '), 0);
+              setTimeout(() => sendToChannel(chId, 'next-td-ready> '), 0);
               return Promise.resolve(sid);
             }
             case 'terminal_write':
@@ -86,7 +86,7 @@ function dump(): string {
     if (i === 1 || i === 149) lines.push(`NEEDLE-4242 line ${i}`);
     else lines.push(`filler-${String(i).padStart(4, '0')} the quick brown fox jumps over`);
   }
-  lines.push('DUMP-END\r\nomnyssh-ready> ');
+  lines.push('DUMP-END\r\nnext-td-ready> ');
   return lines.join('\r\n');
 }
 
@@ -95,7 +95,7 @@ test('⌘F finds a needle that only exists in the scrollback above the viewport'
 }) => {
   await boot(page);
   await page.getByTitle('sh on web-1').click();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 
   // Pour the dump; the end marker proves it all landed.
   await page.evaluate((text) => (window as unknown as { __sendOutput: (id: number, t: string) => boolean }).__sendOutput(1, text), dump());

@@ -1,5 +1,5 @@
 //! Auto SSH key-setup command (tech-gui.md §4.2). `start_key_setup` mirrors the TUI's
-//! orchestration (crates/omnyssh `ConfirmKeySetup`): connect a password session, drive
+//! orchestration (crates/next-td-tui `ConfirmKeySetup`): connect a password session, drive
 //! `setup_key_for_host_detailed`, and report progress + the terminal outcome as
 //! `CoreEvent::KeySetup*` on the shared engine channel — the bridge maps those to
 //! `key-setup-*` IPC events (§3.4). Once the key works it writes it back onto the
@@ -12,13 +12,13 @@ use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::mpsc;
 
-use omnyssh_core::config::{load_hosts, save_hosts};
-use omnyssh_core::event::CoreEvent;
-use omnyssh_core::ssh::client::Host;
-use omnyssh_core::ssh::key_setup::{
+use next_td_core::config::{load_hosts, save_hosts};
+use next_td_core::event::CoreEvent;
+use next_td_core::ssh::client::Host;
+use next_td_core::ssh::key_setup::{
     setup_key_for_host_detailed, KeySetupResult, KeySetupState, KeySetupStep, KeyType,
 };
-use omnyssh_core::ssh::session::SshSession;
+use next_td_core::ssh::session::SshSession;
 
 use crate::error::CommandError;
 use crate::state::GuiState;
@@ -178,7 +178,7 @@ mod tests {
 
     fn result(state: KeySetupState, password_may_be_off: bool) -> KeySetupResult {
         KeySetupResult {
-            key_path: PathBuf::from("/k/omnyssh_web_ed25519"),
+            key_path: PathBuf::from("/k/next_td_web_ed25519"),
             state,
             error_message: Some("boom".to_string()),
             password_may_be_off,
@@ -190,7 +190,7 @@ mod tests {
         let ev = |state, off| outcome_event("web".to_string(), result(state, off));
         assert!(matches!(
             ev(KeySetupState::Success, false),
-            CoreEvent::KeySetupComplete(h, p) if h == "web" && p.ends_with("omnyssh_web_ed25519")
+            CoreEvent::KeySetupComplete(h, p) if h == "web" && p.ends_with("next_td_web_ed25519")
         ));
         assert!(matches!(
             ev(KeySetupState::PartialSuccess, false),

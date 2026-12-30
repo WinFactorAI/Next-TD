@@ -52,7 +52,7 @@ async function boot(page: Page, outcome: Outcome = 'success'): Promise<void> {
         }
         setTimeout(() => {
           const h = state.hosts.find((x) => (x as { name: string }).name === name);
-          const keyPath = `/home/me/.ssh/omnyssh_${name}_ed25519`;
+          const keyPath = `/home/me/.ssh/next_td_${name}_ed25519`;
           if (outcome === 'success' || outcome === 'partial') {
             // The real backend persists before emitting complete.
             if (h) {
@@ -125,7 +125,7 @@ test('asks before the rerun, with Cancel focused, and Cancel starts nothing', as
   const confirm = page.getByRole('dialog', { name: 'Turn off password login' });
   await expect(confirm.getByText('Turn off password login on pw-host?')).toBeVisible();
   // Desktop Chrome's user agent says Windows, so the path is the Windows one.
-  await expect(confirm.getByText('%USERPROFILE%\\.ssh\\omnyssh_pw-host_ed25519')).toBeVisible();
+  await expect(confirm.getByText('%USERPROFILE%\\.ssh\\next_td_pw-host_ed25519')).toBeVisible();
   await expect(confirm.getByText('root@pw.example.com')).toBeVisible();
   await expect(confirm.getByText(/for every account and device/)).toBeVisible();
   await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -149,7 +149,7 @@ test('a full success says password login is off and the card shows the shield', 
   const dialog = page.getByRole('dialog', { name: 'Key setup' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('Key login is set up and password login is off')).toBeVisible();
-  await expect(dialog.getByText(/omnyssh_pw-host_ed25519/)).toBeVisible();
+  await expect(dialog.getByText(/next_td_pw-host_ed25519/)).toBeVisible();
   await expect(dialog.getByText('The password saved in Next-TD was removed.')).toBeVisible();
   expect(await startCalls(page)).toBe(1);
 

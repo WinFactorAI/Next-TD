@@ -13,9 +13,9 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use omnyssh_core::event::CoreEvent;
-use omnyssh_core::ssh::client::Host;
-use omnyssh_core::ssh::pty::PtyManager;
+use next_td_core::event::CoreEvent;
+use next_td_core::ssh::client::Host;
+use next_td_core::ssh::pty::PtyManager;
 
 const PASSWORD: &str = "terminal-test";
 

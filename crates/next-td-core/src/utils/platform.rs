@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime};
 /// Rolling log files older than this many days are pruned at startup.
 pub const LOG_RETENTION_DAYS: u64 = 7;
 
-/// Prefix shared by every rolling log file (`omnyssh.log`, `omnyssh.log.YYYY-MM-DD`).
-const LOG_FILE_PREFIX: &str = "omnyssh.log";
+/// Prefix shared by every rolling log file (`next-td.log`, `next-td.log.YYYY-MM-DD`).
+const LOG_FILE_PREFIX: &str = "next-td.log";
 
 /// Returns the path to the user's SSH config file.
 ///
@@ -19,11 +19,11 @@ pub fn ssh_config_path() -> Option<PathBuf> {
 
 /// Returns the application config directory.
 ///
-/// - Linux:   `~/.config/omnyssh/`
-/// - macOS:   `~/Library/Application Support/omnyssh/`
-/// - Windows: `%APPDATA%\omnyssh\`
+/// - Linux:   `~/.config/next-td/`
+/// - macOS:   `~/Library/Application Support/next-td/`
+/// - Windows: `%APPDATA%\next-td\`
 pub fn app_config_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("omnyssh"))
+    dirs::config_dir().map(|d| d.join("next-td"))
 }
 
 /// Returns the path to the main application config file.
@@ -47,7 +47,7 @@ pub fn snippets_config_path() -> Option<PathBuf> {
 /// or a failed delete is skipped rather than propagated, so log cleanup never
 /// blocks application startup. File age is taken from the filesystem
 /// modification time, which keeps the logic identical on every OS. Only files
-/// whose name starts with `omnyssh.log` are considered, so config and other
+/// whose name starts with `next-td.log` are considered, so config and other
 /// data files in the same directory are never touched.
 ///
 /// Returns the number of files removed.

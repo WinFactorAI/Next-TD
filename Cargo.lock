@@ -3429,6 +3429,89 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "next-td-core"
+version = "1.1.5"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "dirs 5.0.1",
+ "flate2",
+ "glob",
+ "reqwest 0.12.28",
+ "russh",
+ "russh-sftp",
+ "self-replace",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+ "vt100-omnyssh",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "next-td-gui"
+version = "1.1.5"
+dependencies = [
+ "arboard",
+ "chrono",
+ "gtk",
+ "libc",
+ "mysql_async",
+ "next-td-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "specta",
+ "specta-typescript",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-store",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tauri-specta",
+ "tokio",
+ "tokio-postgres",
+ "toml 0.8.23",
+ "webkit2gtk",
+ "x11-dl",
+ "zbus",
+]
+
+[[package]]
+name = "next-td-tui"
+version = "1.1.5"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "clap_mangen",
+ "crossterm",
+ "dirs 5.0.1",
+ "next-td-core",
+ "ratatui",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "unicode-width 0.2.0",
+ "vt100-omnyssh",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3768,89 +3851,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
-]
-
-[[package]]
-name = "omnyssh"
-version = "1.1.5"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "clap_mangen",
- "crossterm",
- "dirs 5.0.1",
- "omnyssh-core",
- "ratatui",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "unicode-width 0.2.0",
- "vt100-omnyssh",
-]
-
-[[package]]
-name = "omnyssh-core"
-version = "1.1.5"
-dependencies = [
- "aes-gcm 0.10.3",
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "dirs 5.0.1",
- "flate2",
- "glob",
- "reqwest 0.12.28",
- "russh",
- "russh-sftp",
- "self-replace",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "toml 0.8.23",
- "tracing",
- "vt100-omnyssh",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "omnyssh-gui"
-version = "1.1.5"
-dependencies = [
- "arboard",
- "chrono",
- "gtk",
- "libc",
- "mysql_async",
- "omnyssh-core",
- "proptest",
- "serde",
- "serde_json",
- "specta",
- "specta-typescript",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-store",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tauri-specta",
- "tokio",
- "tokio-postgres",
- "toml 0.8.23",
- "webkit2gtk",
- "x11-dl",
- "zbus",
 ]
 
 [[package]]

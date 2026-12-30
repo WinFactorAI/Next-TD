@@ -17,7 +17,7 @@ export default defineConfig({
     // runs, whatever the machine's system language is.
     initScript: () => {
       try {
-        localStorage.setItem('omnyssh-locale', 'en');
+        localStorage.setItem('next-td-locale', 'en');
       } catch {
         // No localStorage: the app falls back to English anyway.
       }

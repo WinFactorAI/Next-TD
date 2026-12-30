@@ -268,7 +268,7 @@ fn reveal(field: &str, value: Option<&str>, key: Option<&str>) -> Result<Option<
 }
 
 /// Materializes one synced PEM key on this machine: it lands as
-/// `~/.ssh/omnyssh-sync-<host>.key` with 0600 permissions, written atomically
+/// `~/.ssh/next-td-sync-<host>.key` with 0600 permissions, written atomically
 /// (a temp file renamed into place — a half-written key is never visible),
 /// and only after the PEM shape is checked, so garbage never destroys a
 /// working key. An identical key already on disk is left untouched — its
@@ -298,13 +298,13 @@ pub fn materialize_synced_key(host_name: &str, pem: &str) -> Result<std::path::P
             }
         })
         .collect();
-    let final_path = ssh.join(format!("omnyssh-sync-{safe}.key"));
+    let final_path = ssh.join(format!("next-td-sync-{safe}.key"));
     if let Ok(existing) = std::fs::read_to_string(&final_path) {
         if existing.trim() == pem {
             return Ok(final_path);
         }
     }
-    let tmp = ssh.join(format!(".omnyssh-sync-{safe}.key.tmp"));
+    let tmp = ssh.join(format!(".next-td-sync-{safe}.key.tmp"));
     let write = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
         file.write_all(format!("{pem}\n").as_bytes())?;
@@ -352,7 +352,7 @@ impl ApiClient {
             bail!("server address must start with http:// or https://");
         }
         let http = reqwest::Client::builder()
-            .user_agent(concat!("omnyssh/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("next-td/", env!("CARGO_PKG_VERSION")))
             .timeout(HTTP_TIMEOUT)
             .build()
             .context("failed to build HTTP client")?;
@@ -551,7 +551,7 @@ mod tests {
 
         let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
         let path = materialize_synced_key("web-1", pem).expect("materialized");
-        assert!(path.ends_with(".ssh/omnyssh-sync-web-1.key"), "{path:?}");
+        assert!(path.ends_with(".ssh/next-td-sync-web-1.key"), "{path:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), pem);
         #[cfg(unix)]
         {
@@ -563,7 +563,7 @@ mod tests {
         // Host names with separators cannot escape the .ssh dir.
         let odd = materialize_synced_key("../evil name", pem).expect("materialized");
         assert!(
-            odd.ends_with(".ssh/omnyssh-sync-.._evil_name.key"),
+            odd.ends_with(".ssh/next-td-sync-.._evil_name.key"),
             "{odd:?}"
         );
 

@@ -9,7 +9,7 @@
       // localStorage copy the theme store keeps; defaults to dark (tech-gui.md §5.1).
       (function () {
         try {
-          var t = localStorage.getItem('omnyssh-theme');
+          var t = localStorage.getItem('next-td-theme');
           document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
         } catch (e) {
           document.documentElement.setAttribute('data-theme', 'dark');
@@ -18,7 +18,7 @@
         // letter-spacing reset keyed off it) is right on the first frame. The
         // locale store owns the first-launch system detection from here on.
         try {
-          var l = localStorage.getItem('omnyssh-locale');
+          var l = localStorage.getItem('next-td-locale');
           if (l === 'zh-CN') document.documentElement.lang = 'zh-CN';
         } catch (e) {}
         // Reserve the overlay title-bar inset only on macOS (--titlebar-h), where the

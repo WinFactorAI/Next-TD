@@ -1,5 +1,5 @@
 [package]
-name = "omnyssh-gui"
+name = "next-td-gui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,7 +24,7 @@ tauri-build = { version = "2", features = [] }
 # stream channel (§3.3/§3.6) exports through tauri-specta like any other DTO.
 # `tray-icon` also makes the bundler depend on libayatana-appindicator3 on Linux.
 tauri = { version = "2", features = ["specta", "tray-icon"] }
-omnyssh-core = { path = "../omnyssh-core" }
+next-td-core = { path = "../next-td-core" }
 serde = { workspace = true }
 tokio = { workspace = true }
 # Timestamps the key-setup completion write onto the host, matching the TUI's

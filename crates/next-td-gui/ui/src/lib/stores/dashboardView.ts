@@ -4,7 +4,7 @@ import { writable } from 'svelte/store';
 // dragged into. Like the sidebar collapse (./ui.ts) they survive restarts: persisted
 // canonically via tauri-plugin-store, mirrored to localStorage for first paint and for a
 // plain browser (Playwright, vite preview).
-const LOCAL_KEY = 'omnyssh-dashboard-view';
+const LOCAL_KEY = 'next-td-dashboard-view';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'dashboardView';
 

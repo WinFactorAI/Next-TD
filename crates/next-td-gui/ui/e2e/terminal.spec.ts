@@ -62,7 +62,7 @@ async function boot(page: Page): Promise<void> {
               sessionChannel[sid] = chId;
               const open = (): number => {
                 // A shell prompt proves the streamed output renders + flips status to connected.
-                if (!win.__silent) setTimeout(() => sendToChannel(chId, 'omnyssh-ready> '), 0);
+                if (!win.__silent) setTimeout(() => sendToChannel(chId, 'next-td-ready> '), 0);
                 return sid;
               };
               // A test can hold the open, as a slow connect does, until it calls __release.
@@ -126,7 +126,7 @@ test('host-first: spawn a terminal from a card, run a command, see output, then 
   // The tab row appears and the terminal renders the streamed prompt.
   await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toBeVisible();
   await expect(page.locator('.xterm')).toBeVisible();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 
   // Run a command: focus the terminal input, type, press Enter -> canned output streams back.
   await page.locator('.xterm-helper-textarea').focus();
@@ -154,13 +154,13 @@ test('action-first: the Terminal spawner opens the host picker, then a live term
   await page.getByRole('dialog').getByText('web-1', { exact: true }).click();
 
   await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toBeVisible();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 });
 
 test('dismissing the host picker hands the keyboard back to the terminal', async ({ page }) => {
   await boot(page);
   await page.getByTitle('sh on web-1').click();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
   await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
 
   await page.getByRole('button', { name: 'SFTP', exact: true }).click();
@@ -185,7 +185,7 @@ test('a terminal that opens under the palette leaves the keyboard to it', async 
   await expect(query).toBeFocused();
 
   await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
   // Two frames, so the terminal's own focus pass has run.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
@@ -198,7 +198,7 @@ test('a terminal that opens under the palette leaves the keyboard to it', async 
 test('toggling the theme re-themes a live terminal (§5.1)', async ({ page }) => {
   await boot(page);
   await page.getByTitle('sh on web-1').click();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 
   // xterm paints its scrollable viewport inline with theme.background; find that
   // element's computed colour rather than assume a class (robust across versions).
@@ -290,7 +290,7 @@ test('a remote exit after output keeps the tab, takes no input, and Enter closes
   // What the screen shows can still be copied.
   await selectPrompt(page);
   await page.keyboard.press('Control+Shift+C');
-  await expect.poll(() => copied(page)).toEqual(['omnyssh-ready>']);
+  await expect.poll(() => copied(page)).toEqual(['next-td-ready>']);
 
   // Tab keeps the keyboard on the terminal, so Enter still closes the tab.
   await page.keyboard.press('Tab');
@@ -342,7 +342,7 @@ async function bootWithClipboard(page: Page): Promise<void> {
   });
   await boot(page);
   await page.getByTitle('sh on web-1').click();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 }
 
 const copied = (page: Page) =>
@@ -361,13 +361,13 @@ test('Ctrl+Shift+C copies the selection and sends the shell nothing', async ({ p
   await selectPrompt(page);
 
   await page.keyboard.press('Control+Shift+C');
-  await expect.poll(() => copied(page)).toEqual(['omnyssh-ready>']);
+  await expect.poll(() => copied(page)).toEqual(['next-td-ready>']);
   expect(await writes(page)).toEqual([]);
 
   // Bare Ctrl+C stays the interrupt, selection or not.
   await page.keyboard.press('Control+C');
   await expect.poll(() => writes(page)).toEqual([[3]]);
-  expect(await copied(page)).toEqual(['omnyssh-ready>']);
+  expect(await copied(page)).toEqual(['next-td-ready>']);
 
   // Ctrl+Shift+V is the webview's own paste; xterm must not turn it into ^V or a V.
   await page.keyboard.press('Control+Shift+V');
@@ -389,7 +389,7 @@ test('Ctrl+Shift+S toggles streamer mode and sends the shell no ^S', async ({ pa
 
   await page.keyboard.press('Control+Shift+S');
   await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('omnyssh-streamer-mode')))
+    .poll(() => page.evaluate(() => localStorage.getItem('next-td-streamer-mode')))
     .toBe('true');
   expect(await writes(page)).toEqual([]);
 });

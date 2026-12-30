@@ -89,7 +89,7 @@ async function boot(
       // synchronously; the canonical settings.json load needs plugin-store.
       if (server) {
         localStorage.setItem(
-          'omnyssh-api-servers',
+          'next-td-api-servers',
           JSON.stringify(secondServer ? [server2, server] : [server])
         );
       }
@@ -125,7 +125,7 @@ async function boot(
               if (!pem.startsWith('-----BEGIN') || !pem.includes('-----END')) {
                 return Promise.reject({ message: 'the asset\u2019s privateKey is not PEM private key text' });
               }
-              return Promise.resolve(`/home/me/.ssh/omnyssh-sync-${args.hostName}.key`);
+              return Promise.resolve(`/home/me/.ssh/next-td-sync-${args.hostName}.key`);
             }
             case 'fetch_api_commands':
               if (deadServer && args.url === deadServer)
@@ -253,7 +253,7 @@ test('an API server can be added and its token tested', async ({ page }) => {
   // The localStorage mirror holds the configured server (token included, per
   // the documented plaintext trade-off).
   const mirrored = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('omnyssh-api-servers') ?? '[]')
+    JSON.parse(localStorage.getItem('next-td-api-servers') ?? '[]')
   );
   expect(mirrored).toEqual([
     {
@@ -472,7 +472,7 @@ test('credentials the server hands out import with the host', async ({ page }) =
   const db1 = (imports[0].args.hosts as Array<Record<string, unknown>>).find((h) => h.name === 'db-1');
   expect(db1).toMatchObject({
     password: 'db-s3cret',
-    identityFile: '/home/me/.ssh/omnyssh-sync-db-1.key'
+    identityFile: '/home/me/.ssh/next-td-sync-db-1.key'
   });
   // The credentials-less assets stay credential-less (secrets preserved, not wiped).
   const web1 = (imports[0].args.hosts as Array<Record<string, unknown>>).find((h) => h.name === 'web-1');

@@ -4,18 +4,18 @@
 
 use serde::{Deserialize, Serialize};
 
-use omnyssh_core::config::app_config::UpdateConfig;
-use omnyssh_core::config::snippets::{Snippet, SnippetScope};
-use omnyssh_core::event::{
+use next_td_core::config::app_config::UpdateConfig;
+use next_td_core::config::snippets::{Snippet, SnippetScope};
+use next_td_core::event::{
     DetectedService, DiskInfo, MetricValue, Metrics, ProcessInfo, ServiceKind, ServiceMetric,
 };
-use omnyssh_core::ssh::client::{ConnectionStatus, Host, HostSource, MonitorMode};
-use omnyssh_core::ssh::key_setup::KeySetupStep;
-use omnyssh_core::ssh::sftp::FileEntry;
-use omnyssh_core::ssh::tunnel::{LocalForward, TunnelStatus};
-use omnyssh_core::update::UpdateInfo;
+use next_td_core::ssh::client::{ConnectionStatus, Host, HostSource, MonitorMode};
+use next_td_core::ssh::key_setup::KeySetupStep;
+use next_td_core::ssh::sftp::FileEntry;
+use next_td_core::ssh::tunnel::{LocalForward, TunnelStatus};
+use next_td_core::update::UpdateInfo;
 
-/// Host origin, mirrors `omnyssh_core::ssh::client::HostSource`.
+/// Host origin, mirrors `next_td_core::ssh::client::HostSource`.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum HostSourceDto {
@@ -23,7 +23,7 @@ pub enum HostSourceDto {
     Manual,
 }
 
-/// How a host is watched, mirrors `omnyssh_core::ssh::client::MonitorMode`
+/// How a host is watched, mirrors `next_td_core::ssh::client::MonitorMode`
 /// (tech-gui.md §4.1). `tcpPort` means reachability only — no login, no metrics.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -213,7 +213,7 @@ pub struct MetricsDto {
     pub age_seconds: u64,
 }
 
-/// A service kind detected on a host, mirrors `omnyssh_core::event::ServiceKind`.
+/// A service kind detected on a host, mirrors `next_td_core::event::ServiceKind`.
 /// Wire names are lowercase (`docker`, `nginx`, `postgresql`, `redis`, `nodejs`);
 /// if the core adds a kind, extend this enum so it is never silently dropped
 /// (tech-gui.md §4.1).
@@ -244,7 +244,7 @@ pub struct ServiceDto {
     pub metrics: Vec<ServiceMetricDto>,
 }
 
-/// Snippet scope, mirrors `omnyssh_core::config::snippets::SnippetScope`. Wire
+/// Snippet scope, mirrors `next_td_core::config::snippets::SnippetScope`. Wire
 /// names are lowercase (`global`, `host`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
@@ -812,8 +812,8 @@ pub struct ImportSummaryDto {
     pub scripts_updated: u32,
 }
 
-impl From<omnyssh_core::assets_api::ApiPing> for ApiPingDto {
-    fn from(ping: omnyssh_core::assets_api::ApiPing) -> Self {
+impl From<next_td_core::assets_api::ApiPing> for ApiPingDto {
+    fn from(ping: next_td_core::assets_api::ApiPing) -> Self {
         Self {
             username: ping.username,
             nickname: ping.nickname,
@@ -821,8 +821,8 @@ impl From<omnyssh_core::assets_api::ApiPing> for ApiPingDto {
     }
 }
 
-impl From<omnyssh_core::assets_api::ApiAsset> for ApiAssetDto {
-    fn from(asset: omnyssh_core::assets_api::ApiAsset) -> Self {
+impl From<next_td_core::assets_api::ApiAsset> for ApiAssetDto {
+    fn from(asset: next_td_core::assets_api::ApiAsset) -> Self {
         Self {
             name: asset.name,
             remark: asset.remark,
@@ -838,8 +838,8 @@ impl From<omnyssh_core::assets_api::ApiAsset> for ApiAssetDto {
     }
 }
 
-impl From<omnyssh_core::assets_api::ApiCommand> for ApiCommandDto {
-    fn from(command: omnyssh_core::assets_api::ApiCommand) -> Self {
+impl From<next_td_core::assets_api::ApiCommand> for ApiCommandDto {
+    fn from(command: next_td_core::assets_api::ApiCommand) -> Self {
         Self {
             name: command.name.unwrap_or_default(),
             content: command.content.unwrap_or_default(),
@@ -1358,14 +1358,14 @@ mod tests {
     fn file_entry_dto_maps_a_file_and_a_directory() {
         let file = FileEntry {
             name: "config.toml".to_string(),
-            path: "/etc/omnyssh/config.toml".to_string(),
+            path: "/etc/next-td/config.toml".to_string(),
             size: 4096,
             is_dir: false,
             modified: Some(1_700_000_000),
         };
         let dto = FileEntryDto::from(&file);
         assert_eq!(dto.name, "config.toml");
-        assert_eq!(dto.path, "/etc/omnyssh/config.toml");
+        assert_eq!(dto.path, "/etc/next-td/config.toml");
         assert_eq!(dto.size, 4096);
         assert!(!dto.is_dir);
         assert_eq!(dto.modified, Some(1_700_000_000));
@@ -1403,7 +1403,7 @@ mod tests {
 
     #[test]
     fn update_info_dto_maps_from_core_and_omits_notes() {
-        use omnyssh_core::update::InstallMethod;
+        use next_td_core::update::InstallMethod;
         let info = UpdateInfo {
             current: "1.0.0".to_string(),
             latest: "1.2.0".to_string(),

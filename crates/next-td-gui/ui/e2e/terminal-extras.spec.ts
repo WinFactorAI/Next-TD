@@ -76,7 +76,7 @@ async function boot(page: Page): Promise<void> {
               const chId = (args.onOutput as { id: number }).id;
               const sid = ++nextSession;
               sessionChannel[sid] = chId;
-              setTimeout(() => sendToChannel(chId, 'omnyssh-ready> '), 0);
+              setTimeout(() => sendToChannel(chId, 'next-td-ready> '), 0);
               return Promise.resolve(sid);
             }
             case 'terminal_write':
@@ -115,7 +115,7 @@ async function boot(page: Page): Promise<void> {
 
 async function openTerminal(page: Page): Promise<void> {
   await page.getByTitle('sh on web-1').click();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
 }
 
 test('the info strip shows user@host and the live metrics', async ({ page }) => {
@@ -148,7 +148,7 @@ test('⌘F finds in the scrollback and Escape closes the bar', async ({ page }) 
   await expect(bar).toBeVisible();
 
   // Typing searches as you go; the streamed prompt matches.
-  await page.keyboard.type('omnyssh');
+  await page.keyboard.type('next-td');
   await expect(bar).toBeVisible();
 
   // Escape hands the keyboard back to the terminal and clears the bar.
@@ -194,7 +194,7 @@ test('a live session pins the monitor dock with every section', async ({ page })
   await expect(dock).toBeVisible();
   await page.getByRole('button', { name: 'Open host details' }).click();
   await expect(dock).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('omnyssh-monitor-panel'))).toBe('false');
+  expect(await page.evaluate(() => localStorage.getItem('next-td-monitor-panel'))).toBe('false');
 });
 
 test('charts show the collecting state before two samples exist', async ({ page }) => {
@@ -236,7 +236,7 @@ test('Settings → Terminal changes size, font and scheme, persisted to the mirr
   await section.getByRole('combobox', { name: 'Terminal colors' }).selectOption('dracula');
 
   const mirror = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('omnyssh-terminal-prefs') ?? '{}')
+    JSON.parse(localStorage.getItem('next-td-terminal-prefs') ?? '{}')
   );
   expect(mirror).toEqual({ fontFamily: 'Menlo', fontSize: 16, colorScheme: 'dracula' });
 
@@ -255,7 +255,7 @@ test('a terminal can override the global look for itself only', async ({ page })
   // Zoom tunes THIS tab: the badge appears, the global mirror does not move.
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Meta+0');
-  const globalBefore = await page.evaluate(() => localStorage.getItem('omnyssh-terminal-prefs'));
+  const globalBefore = await page.evaluate(() => localStorage.getItem('next-td-terminal-prefs'));
   await page.keyboard.press('Meta+=');
   await page.waitForTimeout(200);
 
@@ -263,7 +263,7 @@ test('a terminal can override the global look for itself only', async ({ page })
   await expect(tune.locator('.bg-accent')).toBeVisible();
   await page.keyboard.press('Meta+0');
   await expect(tune.locator('.bg-accent')).toHaveCount(0);
-  const globalAfter = await page.evaluate(() => localStorage.getItem('omnyssh-terminal-prefs'));
+  const globalAfter = await page.evaluate(() => localStorage.getItem('next-td-terminal-prefs'));
   expect(globalAfter).toBe(globalBefore);
 
   // The popover edits scheme and font without touching the global either.
@@ -273,7 +273,7 @@ test('a terminal can override the global look for itself only', async ({ page })
   await popover.getByRole('combobox', { name: 'Terminal colors' }).selectOption('nord');
   await popover.getByRole('combobox', { name: 'Font' }).selectOption('Hack');
   await expect(tune.locator('.bg-accent')).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('omnyssh-terminal-prefs'))).toBe(globalBefore);
+  expect(await page.evaluate(() => localStorage.getItem('next-td-terminal-prefs'))).toBe(globalBefore);
 
   await popover.getByRole('button', { name: 'Reset to global' }).click();
   await expect(tune.locator('.bg-accent')).toHaveCount(0);
@@ -297,7 +297,7 @@ test('a terminal can override the global look for itself only', async ({ page })
   await page.reload();
   await expect(page.getByText('1 host', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'web-1 · terminal', exact: true })).toBeVisible();
-  await expect(page.locator('.xterm-rows')).toContainText('omnyssh-ready');
+  await expect(page.locator('.xterm-rows')).toContainText('next-td-ready');
   const tune2 = page.getByRole('button', { name: 'Terminal appearance for this tab' });
   await expect(tune2.locator('.bg-accent')).toBeVisible();
   await tune2.click();
@@ -324,7 +324,7 @@ test('the monitor dock resizes by drag and keyboard, and remembers', async ({ pa
   // Clamped, not runaway: far past the band lands on its edge.
   for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+ArrowLeft');
   await expect(dock).toHaveCSS('width', '560px');
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('omnyssh-monitor-width'))).toBe('560');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('next-td-monitor-width'))).toBe('560');
 
   // Pointer: dragging the inner edge left widens live, persists on release.
   const box = await handle.boundingBox();
@@ -334,5 +334,5 @@ test('the monitor dock resizes by drag and keyboard, and remembers', async ({ pa
   await page.mouse.move(box!.x - 80, box!.y + box!.height / 2, { steps: 4 });
   await expect(dock).toHaveCSS('width', '560px', 'still clamped at the band edge');
   await page.mouse.up();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('omnyssh-monitor-width'))).toBe('560');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('next-td-monitor-width'))).toBe('560');
 });

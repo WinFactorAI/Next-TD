@@ -1,8 +1,8 @@
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
 
-use omnyssh_core::config::{load_hosts, save_hosts};
-use omnyssh_core::ssh::client::{Host, HostSource};
+use next_td_core::config::{load_hosts, save_hosts};
+use next_td_core::ssh::client::{Host, HostSource};
 
 use crate::dto::{check_forwards, HostDto, HostInputDto};
 use crate::error::CommandError;
@@ -44,7 +44,7 @@ pub async fn reload_hosts(app: AppHandle, state: State<'_, GuiState>) -> Result<
     }
     // Parsing hosts.toml + ~/.ssh/config is blocking I/O — keep it off the async
     // worker so in-flight commands and the event bridge don't stall.
-    let hosts = tauri::async_runtime::spawn_blocking(omnyssh_core::config::load_all_hosts)
+    let hosts = tauri::async_runtime::spawn_blocking(next_td_core::config::load_all_hosts)
         .await
         .map_err(|e| CommandError {
             message: format!("host load task failed: {e}"),
@@ -180,7 +180,7 @@ async fn persist(mutate: impl FnOnce(&mut Vec<Host>) + Send + 'static) -> Result
 mod tests {
     use super::*;
     use crate::dto::MonitorModeDto;
-    use omnyssh_core::ssh::client::{HostSource, MonitorMode};
+    use next_td_core::ssh::client::{HostSource, MonitorMode};
 
     fn input(name: &str) -> HostInputDto {
         HostInputDto {

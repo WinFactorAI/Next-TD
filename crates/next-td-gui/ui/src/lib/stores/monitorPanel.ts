@@ -4,7 +4,7 @@ import { get, writable } from 'svelte/store';
 // (FinalShell-style). Persisted like the sidebar collapse (./ui.ts): canonical
 // tauri-plugin-store value + localStorage mirror; on by default — the dock is
 // the point of the monitor, hiding it is the opt-out.
-const LOCAL_KEY = 'omnyssh-monitor-panel';
+const LOCAL_KEY = 'next-td-monitor-panel';
 const STORE_FILE = 'settings.json';
 const STORE_KEY = 'monitorPanel';
 

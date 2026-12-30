@@ -3,10 +3,10 @@
 //! The token crosses the boundary inbound only — the same convention as a
 //! `HostInputDto` password — and never appears in any returned DTO.
 
-use omnyssh_core::assets_api::ApiClient;
-use omnyssh_core::config::snippets::{load_snippets, save_snippets, Snippet};
-use omnyssh_core::config::{load_hosts, save_hosts};
-use omnyssh_core::ssh::client::Host;
+use next_td_core::assets_api::ApiClient;
+use next_td_core::config::snippets::{load_snippets, save_snippets, Snippet};
+use next_td_core::config::{load_hosts, save_hosts};
+use next_td_core::ssh::client::Host;
 
 use crate::commands::hosts::upsert;
 use crate::commands::sql::resolve_import;
@@ -24,7 +24,7 @@ fn client(url: &str, token: &str, secret_key: Option<&str>) -> Result<ApiClient,
     })
 }
 
-/// Materializes one synced PEM key: it lands as `~/.ssh/omnyssh-sync-<host>.key`
+/// Materializes one synced PEM key: it lands as `~/.ssh/next-td-sync-<host>.key`
 /// with 0600 permissions, written atomically, and a write that would corrupt
 /// the file never happens (the PEM shape is checked first). An identical key
 /// already on disk is left untouched — its timestamp is not the user's to
@@ -32,7 +32,7 @@ fn client(url: &str, token: &str, secret_key: Option<&str>) -> Result<ApiClient,
 #[tauri::command]
 #[specta::specta]
 pub fn save_synced_key(host_name: String, pem: String) -> Result<String, CommandError> {
-    omnyssh_core::assets_api::materialize_synced_key(&host_name, &pem)
+    next_td_core::assets_api::materialize_synced_key(&host_name, &pem)
         .map(|path| path.to_string_lossy().into_owned())
         .map_err(|e| CommandError {
             message: e.to_string(),
@@ -214,8 +214,8 @@ mod tests {
     /// items, write back — against a temp HOME so nothing real is touched.
     #[tokio::test]
     async fn import_api_data_round_trips_against_a_realistic_hosts_file() {
-        let tmp = std::env::temp_dir().join(format!("omnyssh-import-test-{}", std::process::id()));
-        let cfg = tmp.join("Library/Application Support/omnyssh");
+        let tmp = std::env::temp_dir().join(format!("next-td-import-test-{}", std::process::id()));
+        let cfg = tmp.join("Library/Application Support/next-td");
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(
             cfg.join("hosts.toml"),
@@ -224,7 +224,7 @@ name = "SSSys-dev"
 hostname = "10.0.0.83"
 user = "root"
 port = 22
-identity_file = "/Users/x/.ssh/omnyssh_SSSys-dev_ed25519"
+identity_file = "/Users/x/.ssh/next_td_SSSys-dev_ed25519"
 notes = "SSSys-dev"
 source = "manual"
 key_setup_date = "2026-12-25T06:14:44.234157+00:00"
@@ -263,7 +263,7 @@ password = "kept-secret"
                 std::env::set_var("HOME", &self.0);
                 let _ = std::fs::remove_dir_all(
                     std::env::temp_dir()
-                        .join(format!("omnyssh-import-test-{}", std::process::id())),
+                        .join(format!("next-td-import-test-{}", std::process::id())),
                 );
             }
         }

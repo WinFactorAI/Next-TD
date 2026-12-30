@@ -107,9 +107,9 @@ mod tests {
     #[test]
     fn test_quick_scan_script_generation() {
         let script = generate_quick_scan_script();
-        assert!(script.contains("===OMNYSSH:OS==="));
-        assert!(script.contains("===OMNYSSH:DOCKER==="));
-        assert!(script.contains("===OMNYSSH:SERVICES==="));
+        assert!(script.contains("===NEXT_TD:OS==="));
+        assert!(script.contains("===NEXT_TD:DOCKER==="));
+        assert!(script.contains("===NEXT_TD:SERVICES==="));
     }
 
     // Integration tests with mock SSH would go here

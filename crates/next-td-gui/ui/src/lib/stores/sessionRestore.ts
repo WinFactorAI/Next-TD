@@ -11,8 +11,8 @@ import { spawnSession } from './navigation';
 // the canonical copy — the same persistence shape every pref uses. The toggle
 // lives in Settings; when it is off nothing is written and nothing reopens.
 
-const ENABLED_LOCAL = 'omnyssh-session-restore';
-const SNAPSHOT_LOCAL = 'omnyssh-open-sessions';
+const ENABLED_LOCAL = 'next-td-session-restore';
+const SNAPSHOT_LOCAL = 'next-td-open-sessions';
 const STORE_FILE = 'settings.json';
 const ENABLED_KEY = 'sessionRestore';
 const SNAPSHOT_KEY = 'openSessions';
