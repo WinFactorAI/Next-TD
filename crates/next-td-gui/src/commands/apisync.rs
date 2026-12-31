@@ -210,6 +210,7 @@ pub async fn import_api_data(
 mod tests {
     use super::*;
     use crate::dto::MonitorModeDto;
+    use next_td_core::utils::platform::app_config_dir;
     use std::path::PathBuf;
 
     /// The full command path the Import button drives — parse a real-world
@@ -218,7 +219,24 @@ mod tests {
     #[tokio::test]
     async fn import_api_data_round_trips_against_a_realistic_hosts_file() {
         let tmp = std::env::temp_dir().join(format!("next-td-import-test-{}", std::process::id()));
-        let cfg = tmp.join("Library/Application Support/next-td");
+
+        struct Restore(std::path::PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                std::env::set_var("HOME", &self.0);
+                let _ = std::fs::remove_dir_all(
+                    std::env::temp_dir()
+                        .join(format!("next-td-import-test-{}", std::process::id())),
+                );
+            }
+        }
+        let _guard = Restore(PathBuf::from(std::env::var("HOME").unwrap_or_default()));
+        std::env::set_var("HOME", &tmp);
+        // The fixtures must land where the app itself resolves its store for
+        // the repointed HOME — `Library/Application Support/next-td` on macOS,
+        // `.config/next-td` on Linux — not at a path hand-rolled for macOS
+        // that a Linux runner would never read.
+        let cfg = app_config_dir().expect("temp HOME must yield a config dir");
         std::fs::create_dir_all(&cfg).unwrap();
         std::fs::write(
             cfg.join("hosts.toml"),
@@ -256,22 +274,9 @@ host = "10.0.0.5"
 port = 3306
 username = "app"
 password = "kept-secret"
-"##,
+            "##,
         )
         .unwrap();
-
-        struct Restore(std::path::PathBuf);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                std::env::set_var("HOME", &self.0);
-                let _ = std::fs::remove_dir_all(
-                    std::env::temp_dir()
-                        .join(format!("next-td-import-test-{}", std::process::id())),
-                );
-            }
-        }
-        let _guard = Restore(PathBuf::from(std::env::var("HOME").unwrap_or_default()));
-        std::env::set_var("HOME", &tmp);
 
         let host = HostInputDto {
             name: "R740DX-VM-ESXI".to_owned(),
