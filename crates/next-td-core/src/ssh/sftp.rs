@@ -21,6 +21,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt
 use tokio::sync::{mpsc, Notify};
 use tokio::time;
 
+use crate::diff::{
+    compute, looks_binary, read_local_whole, DiffOutcome, DiffSideSpec, DiffSides, WholeRead,
+    DIFF_MAX_BYTES,
+};
 use crate::event::{CoreEvent, TransferId};
 use crate::ssh::client::Host;
 use crate::ssh::password::Prompter;
@@ -211,7 +215,7 @@ impl FileEntry {
 }
 
 /// Seconds since the Unix epoch for a file time, or `None` if it is unavailable.
-fn unix_secs(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+pub(crate) fn unix_secs(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
     let time = time.ok()?;
     match time.duration_since(std::time::UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_secs()).ok(),
@@ -276,12 +280,39 @@ pub enum SftpCommand {
     /// reported, not swallowed.
     ReadRange { path: String, offset: u64, len: u32 },
     /// Replace a remote file's whole content with `content`, by the rules of
-    /// `Upload` (an existing file's mode kept, owner write added); progress
-    /// arrives as `FileTransferProgress` and the result as `SftpOpDone`.
+    /// [`Upload`](SftpCommand::Upload) (an existing file's mode kept, owner write
+    /// added); progress arrives as `FileTransferProgress` and the result as
+    /// `SftpOpDone`.
     WriteWhole {
         remote: String,
         content: String,
         transfer_id: TransferId,
+    },
+    /// Compare two files, the sides as the TUI states them: `left` the base,
+    /// `right` the target. A `RemoteHost` side — another host than this
+    /// session's — is logged into inside the compare, asking for its password
+    /// through `prompt_tx`, the engine channel, the relay way, and closes with
+    /// the compare. The verdict arrives as [`CoreEvent::DiffReady`] with the
+    /// sides carried back, or [`CoreEvent::DiffFailed`]: this is a read, not a
+    /// queue-counted op, so no `SftpOpDone` comes for it (the caller gates it
+    /// on an idle queue, the way pastes are gated).
+    DiffCompare {
+        left: DiffSideSpec,
+        right: DiffSideSpec,
+        prompt_tx: mpsc::Sender<CoreEvent>,
+    },
+    /// Write a compare merge's whole content to `path` on `host` — a host
+    /// other than this session's own, logged into inside the write the relay
+    /// way. A write on this session's host goes through
+    /// [`SftpCommand::WriteWhole`] instead. Progress arrives as
+    /// `FileTransferProgress` and the result as `SftpOpDone`, like any queued
+    /// op.
+    DiffWriteRemote {
+        host: Box<Host>,
+        path: String,
+        content: String,
+        transfer_id: TransferId,
+        prompt_tx: mpsc::Sender<CoreEvent>,
     },
     /// Shut down the task gracefully.
     Disconnect,
@@ -302,15 +333,19 @@ async fn connect_sftp_channel(
         .await
         .context("SFTP SSH connect")?;
     // The login is bounded step by step; the channel must not hang either.
-    // A channel that opens but never speaks the protocol is almost always the
-    // server's session start printing ahead of it (a shell rc or a security
-    // hook writing to non-interactive sessions) — OpenSSH's own client dies on
-    // the same bytes with "Received message too long", so say so.
-    let sftp = time::timeout(OPEN_TIMEOUT, async {
-        let stream = session
-            .open_sftp_channel()
-            .await
-            .context("open SFTP channel")?;
+    let sftp = sftp_channel_on(&session).await?;
+    Ok((session, sftp))
+}
+
+/// Opens `ssh`'s SFTP subsystem on its own channel and speaks the protocol
+/// handshake. Bounded, and hardened with the preamble skip: a channel that
+/// opens but never speaks the protocol is almost always the server's session
+/// start printing ahead of it (a shell rc or a security hook writing to
+/// non-interactive sessions) — OpenSSH's own client dies on the same bytes
+/// with "Received message too long", so say so.
+async fn sftp_channel_on(ssh: &SshSession) -> anyhow::Result<russh_sftp::client::SftpSession> {
+    time::timeout(OPEN_TIMEOUT, async {
+        let stream = ssh.open_sftp_channel().await.context("open SFTP channel")?;
         russh_sftp::client::SftpSession::new(PreambleSkipped::new(stream))
             .await
             .context("create SFTP session")
@@ -320,8 +355,7 @@ async fn connect_sftp_channel(
     .map_err(|_| {
         anyhow::anyhow!("SFTP did not start within {}s", OPEN_TIMEOUT.as_secs())
             .context(SFTP_SILENT_SERVER)
-    })??;
-    Ok((session, sftp))
+    })?
 }
 
 // ---------------------------------------------------------------------------
@@ -447,6 +481,23 @@ impl SftpManager {
             .run_command(&find_command(root, fragment, limit))
             .await?;
         Ok(parse_find(&out, root))
+    }
+
+    /// Reads a whole remote file for a compare — directly, on a side SFTP
+    /// channel of the same login, beside the transfer queue the way `search`
+    /// runs, so a compare never waits behind one. The bytes are bounded by
+    /// [`DIFF_MAX_BYTES`]; past it the read says `too_large` and holds none.
+    ///
+    /// # Errors
+    /// When the channel cannot open, or the path is not a readable regular
+    /// file.
+    pub async fn read_whole(&self, path: &str) -> anyhow::Result<WholeRead> {
+        let ssh = self
+            .ssh
+            .as_ref()
+            .context("the compare channel needs a live session")?;
+        let sftp = sftp_channel_on(ssh).await?;
+        read_whole_from(&sftp, path).await
     }
 }
 
@@ -637,6 +688,53 @@ async fn sftp_task_loop(
                     do_write_whole(&remote, content, &sftp, transfer_id, &event_tx, &cancel)
                         .await
                         .map_err(|e| format!("{e:#}"));
+                let _ = event_tx.send(CoreEvent::SftpOpDone { result }).await;
+            }
+
+            SftpCommand::DiffCompare {
+                left,
+                right,
+                prompt_tx,
+            } => {
+                // A read, not a queue op: the verdict below is its whole
+                // report, and nothing waits on an SftpOpDone for it.
+                match do_diff_compare(&sftp, &left, &right, &prompt_tx).await {
+                    Ok(outcome) => {
+                        let _ = event_tx
+                            .send(CoreEvent::DiffReady {
+                                outcome: Box::new(outcome),
+                                sides: Box::new(DiffSides { left, right }),
+                            })
+                            .await;
+                    }
+                    Err(e) => {
+                        let _ = event_tx
+                            .send(CoreEvent::DiffFailed {
+                                reason: format!("{e:#}"),
+                            })
+                            .await;
+                    }
+                }
+            }
+
+            SftpCommand::DiffWriteRemote {
+                host,
+                path,
+                content,
+                transfer_id,
+                prompt_tx,
+            } => {
+                let result = do_diff_write_remote(
+                    &host,
+                    &path,
+                    content,
+                    transfer_id,
+                    &event_tx,
+                    &prompt_tx,
+                    &cancel,
+                )
+                .await
+                .map_err(|e| format!("{e:#}"));
                 let _ = event_tx.send(CoreEvent::SftpOpDone { result }).await;
             }
 
@@ -1683,6 +1781,164 @@ async fn relay_file(
     copied
 }
 
+// ---------------------------------------------------------------------------
+// Diff — a file compared to another, on this session, locally, or on a login
+// of another host
+// ---------------------------------------------------------------------------
+
+/// Reads a whole remote file for a compare on an established session: size
+/// and mtime from the metadata, the bytes capped at [`DIFF_MAX_BYTES`] (past
+/// it the read says `too_large` and holds none), binary by the viewer's rule.
+/// A directory is refused, not read.
+async fn read_whole_from(
+    sftp: &russh_sftp::client::SftpSession,
+    path: &str,
+) -> anyhow::Result<WholeRead> {
+    if path.contains('\0') {
+        anyhow::bail!("Path contains null bytes");
+    }
+    let attrs = sftp
+        .metadata(path)
+        .await
+        .with_context(|| format!("read remote file '{path}'"))?;
+    let size = attrs.size.unwrap_or(0);
+    let modified = attrs.mtime.map(i64::from);
+    if attrs.file_type() == FileType::Dir {
+        anyhow::bail!("'{path}' is a directory");
+    }
+    if size > DIFF_MAX_BYTES {
+        return Ok(WholeRead {
+            size,
+            modified,
+            too_large: true,
+            binary: false,
+            bytes: Vec::new(),
+        });
+    }
+    let mut file = sftp.open(path).await.context("open file for compare")?;
+    let mut buf = Vec::with_capacity(size as usize);
+    // One read may come back short (the protocol caps a read's size), so fill
+    // until the file ends — or the compare cap is past, for a size that lied.
+    let cap = DIFF_MAX_BYTES as usize + 1;
+    while buf.len() < cap {
+        let want = 65_536.min(cap - buf.len());
+        let mut chunk = vec![0u8; want];
+        let n = file
+            .read(&mut chunk)
+            .await
+            .context("read file for compare")?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    if buf.len() as u64 > DIFF_MAX_BYTES {
+        return Ok(WholeRead {
+            size,
+            modified,
+            too_large: true,
+            binary: false,
+            bytes: Vec::new(),
+        });
+    }
+    let binary = looks_binary(&buf);
+    Ok(WholeRead {
+        size,
+        modified,
+        too_large: false,
+        binary,
+        bytes: buf,
+    })
+}
+
+/// Reads the sides and compares them: local files directly, this host's
+/// paths on the session's own channel, and another host's on a login made
+/// for the read and closed with it — the relay's way of reaching a second
+/// host, so none of its events ever mingle with this session's queue.
+async fn do_diff_compare(
+    sftp: &russh_sftp::client::SftpSession,
+    left: &DiffSideSpec,
+    right: &DiffSideSpec,
+    prompt_tx: &mpsc::Sender<CoreEvent>,
+) -> anyhow::Result<DiffOutcome> {
+    let left_read = read_diff_side(sftp, left, prompt_tx).await?;
+    let right_read = read_diff_side(sftp, right, prompt_tx).await?;
+    Ok(compute(left.path(), &left_read, right.path(), &right_read))
+}
+
+/// One side of a compare, read whole.
+async fn read_diff_side(
+    sftp: &russh_sftp::client::SftpSession,
+    side: &DiffSideSpec,
+    prompt_tx: &mpsc::Sender<CoreEvent>,
+) -> anyhow::Result<WholeRead> {
+    match side {
+        DiffSideSpec::Local { path } => read_local_whole(path).await,
+        DiffSideSpec::Remote { path } => read_whole_from(sftp, path).await,
+        DiffSideSpec::RemoteHost { host, path } => {
+            let mut prompter = Prompter::new(prompt_tx.clone(), &host.name);
+            let (_ssh, dst_sftp) = match connect_sftp_channel(host, &mut prompter).await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    // The other host's locked key gets one ask, the way a
+                    // relay's destination does.
+                    if let Some(path) = passphrase_required(&e) {
+                        crate::ssh::identity::ask_passphrase(prompt_tx, &host.name, path).await;
+                        let mut prompter = Prompter::new(prompt_tx.clone(), &host.name);
+                        connect_sftp_channel(host, &mut prompter).await?
+                    } else {
+                        return Err(e);
+                    }
+                }
+            };
+            read_whole_from(&dst_sftp, path).await
+        }
+    }
+}
+
+/// Writes a compare merge's whole content to `path` on `host` — another host
+/// than this session's own, logged into for the write the relay way, asking
+/// for its password through `prompt_tx`. By [`SftpCommand::WriteWhole`]'s
+/// rules: an existing file's mode kept (owner write added), progress ticks
+/// per chunk.
+#[allow(clippy::too_many_arguments)]
+async fn do_diff_write_remote(
+    host: &Host,
+    path: &str,
+    content: String,
+    transfer_id: TransferId,
+    event_tx: &mpsc::Sender<CoreEvent>,
+    prompt_tx: &mpsc::Sender<CoreEvent>,
+    cancel: &Cancel<'_>,
+) -> anyhow::Result<()> {
+    if path.contains('\0') {
+        anyhow::bail!("Path contains null bytes");
+    }
+    if Path::new(path)
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        anyhow::bail!("Path contains '..': {path}");
+    }
+    cancel.check()?;
+    let mut prompter = Prompter::new(prompt_tx.clone(), &host.name);
+    let (_dst_ssh, dst_sftp) = match connect_sftp_channel(host, &mut prompter).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            if let Some(path) = passphrase_required(&e) {
+                crate::ssh::identity::ask_passphrase(prompt_tx, &host.name, path).await;
+                let mut prompter = Prompter::new(prompt_tx.clone(), &host.name);
+                connect_sftp_channel(host, &mut prompter).await?
+            } else {
+                return Err(e);
+            }
+        }
+    };
+    // A compare only ever writes its merge of text sides, so the content is a
+    // String carried whole; `do_write_whole`'s loop does the rest.
+    do_write_whole(path, content, &dst_sftp, transfer_id, event_tx, cancel).await
+}
+
 async fn do_read_preview(
     sftp: &russh_sftp::client::SftpSession,
     path: &str,
@@ -2565,6 +2821,29 @@ mod tests {
         // The server exits once the session drops its end of the pipes.
         let pipes = tokio::io::join(child.stdout.take()?, child.stdin.take()?);
         russh_sftp::client::SftpSession::new(pipes).await.ok()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_whole_read_carries_a_local_file_and_its_facts() {
+        let Some(sftp) = local_sftp(&[]).await else {
+            eprintln!("no sftp-server on this machine; skipped");
+            return;
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("app.conf");
+        std::fs::write(&file, "one\ntwo\n").expect("write");
+        let file = file.to_str().expect("utf-8 temp dir");
+
+        let read = read_whole_from(&sftp, file).await.expect("read");
+        assert_eq!(read.bytes, b"one\ntwo\n");
+        assert!(!read.binary);
+        assert_eq!(read.size, 8);
+        assert!(read.modified.is_some());
+
+        // A directory is refused, not read.
+        let dir = tmp.path().to_str().expect("utf-8 temp dir");
+        assert!(read_whole_from(&sftp, dir).await.is_err());
     }
 
     #[cfg(unix)]

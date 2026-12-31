@@ -20,8 +20,10 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{
-    AppAction, FileManagerPopup, FileManagerView, FilePanelView, FmPanel, FormField, ViewState,
+    AppAction, DiffTargetStage, FileManagerPopup, FileManagerView, FilePanelView, FmPanel,
+    FormField, ViewState,
 };
+use crate::ui::diff_view::{render_fm_diff_target, render_fm_diff_view};
 use next_td_core::ssh::client::Host;
 
 // ---------------------------------------------------------------------------
@@ -115,6 +117,8 @@ enum PopupKind {
     MkDir,
     Rename,
     TransferProgress,
+    DiffTarget,
+    DiffView,
 }
 
 fn popup_kind(view: &ViewState) -> Option<PopupKind> {
@@ -124,6 +128,8 @@ fn popup_kind(view: &ViewState) -> Option<PopupKind> {
         Some(FileManagerPopup::MkDir(_)) => Some(PopupKind::MkDir),
         Some(FileManagerPopup::Rename { .. }) => Some(PopupKind::Rename),
         Some(FileManagerPopup::TransferProgress { .. }) => Some(PopupKind::TransferProgress),
+        Some(FileManagerPopup::DiffTarget(_)) => Some(PopupKind::DiffTarget),
+        Some(FileManagerPopup::DiffView(_)) => Some(PopupKind::DiffView),
         None => None,
     }
 }
@@ -151,6 +157,7 @@ pub fn handle_input(key: KeyEvent, view: &mut ViewState) -> Option<AppAction> {
         KeyCode::Char('.') => Some(AppAction::FmToggleHidden),
         KeyCode::Char('R') => Some(AppAction::FmOpenRename),
         KeyCode::Char('H') => Some(AppAction::FmOpenHostPicker),
+        KeyCode::Char('y') => Some(AppAction::FmOpenDiffTarget),
         KeyCode::Esc => Some(AppAction::FmClosePopup),
         _ => None,
     }
@@ -235,6 +242,14 @@ fn render_hints_header(frame: &mut Frame, area: Rect, theme: &crate::ui::theme::
         Span::styled(":Hidden", Style::default().fg(theme.text_muted)),
         Span::raw("  "),
         Span::styled(
+            "y",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(":Compare", Style::default().fg(theme.text_muted)),
+        Span::raw("  "),
+        Span::styled(
             "Shift+H",
             Style::default()
                 .fg(theme.accent)
@@ -270,12 +285,133 @@ fn handle_popup_input(key: KeyEvent, kind: PopupKind, view: &mut ViewState) -> O
         PopupKind::MkDir => handle_text_input_popup(key, view, TextPopupKind::MkDir),
         PopupKind::Rename => handle_text_input_popup(key, view, TextPopupKind::Rename),
         PopupKind::TransferProgress => {
-            if key.code == KeyCode::Esc {
-                Some(AppAction::FmCancelTransfer)
-            } else {
+            (key.code == KeyCode::Esc).then_some(AppAction::FmCancelTransfer)
+        }
+        PopupKind::DiffTarget => handle_diff_target_input(key, view),
+        PopupKind::DiffView => handle_diff_view_input(key, view),
+    }
+}
+
+/// Keys of the compare-target picker: the menu navigates itself, the path
+/// stages edit their field, and the host menu navigates itself.
+fn handle_diff_target_input(key: KeyEvent, view: &mut ViewState) -> Option<AppAction> {
+    let Some(FileManagerPopup::DiffTarget(state)) = &mut view.file_manager.popup else {
+        return None;
+    };
+    match &mut state.stage {
+        DiffTargetStage::Menu { cursor } => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                *cursor = (*cursor + 1).min(2);
                 None
             }
+            KeyCode::Char('k') | KeyCode::Up => {
+                *cursor = cursor.saturating_sub(1);
+                None
+            }
+            KeyCode::Enter => Some(AppAction::FmDiffTargetSelect(*cursor)),
+            KeyCode::Esc => Some(AppAction::FmDiffClose),
+            _ => None,
+        },
+        DiffTargetStage::HostMenu { cursor } => match key.code {
+            KeyCode::Char('j') | KeyCode::Down => Some(AppAction::FmDiffHostNav(1)),
+            KeyCode::Char('k') | KeyCode::Up => Some(AppAction::FmDiffHostNav(-1)),
+            KeyCode::Enter => Some(AppAction::FmDiffHostSelect(*cursor)),
+            // Esc goes back to the menu, not out of the picker.
+            KeyCode::Esc => {
+                state.stage = DiffTargetStage::Menu { cursor: 0 };
+                None
+            }
+            _ => None,
+        },
+        DiffTargetStage::Path { field } => {
+            // Esc goes back to the menu; anything else edits or confirms.
+            match key.code {
+                KeyCode::Esc => {
+                    state.stage = DiffTargetStage::Menu { cursor: 0 };
+                    None
+                }
+                KeyCode::Enter => {
+                    let value = field.value.trim().to_string();
+                    view.file_manager.popup = None;
+                    // An empty path compares against nothing; the picker is
+                    // closed, ready to open again.
+                    (!value.is_empty()).then_some(AppAction::FmDiffTargetPath {
+                        host_name: None,
+                        path: value,
+                    })
+                }
+                KeyCode::Char(c) => {
+                    field.insert_char(c);
+                    None
+                }
+                KeyCode::Backspace => {
+                    field.backspace();
+                    None
+                }
+                _ => None,
+            }
         }
+        DiffTargetStage::HostPath { host_name, field } => match key.code {
+            // Esc goes back to the host menu.
+            KeyCode::Esc => {
+                state.stage = DiffTargetStage::HostMenu { cursor: 0 };
+                None
+            }
+            KeyCode::Enter => {
+                let value = field.value.trim().to_string();
+                let host_name = host_name.clone();
+                view.file_manager.popup = None;
+                (!value.is_empty()).then_some(AppAction::FmDiffTargetPath {
+                    host_name: Some(host_name),
+                    path: value,
+                })
+            }
+            KeyCode::Char(c) => {
+                field.insert_char(c);
+                None
+            }
+            KeyCode::Backspace => {
+                field.backspace();
+                None
+            }
+            _ => None,
+        },
+    }
+}
+
+/// Keys of the compare view: the cursor walks the rows, Space toggles the
+/// block under it, a/u decide every block at once, x swaps the sides, Enter
+/// opens the write-back confirm, and y answers it.
+fn handle_diff_view_input(key: KeyEvent, view: &mut ViewState) -> Option<AppAction> {
+    let Some(FileManagerPopup::DiffView(dv)) = &mut view.file_manager.popup else {
+        return None;
+    };
+    // The confirm overlay on top of the view answers first.
+    if dv.confirming {
+        return match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                Some(AppAction::FmDiffConfirmWrite)
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                dv.confirming = false;
+                None
+            }
+            _ => None,
+        };
+    }
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => Some(AppAction::FmDiffCursor(1)),
+        KeyCode::Char('k') | KeyCode::Up => Some(AppAction::FmDiffCursor(-1)),
+        KeyCode::Char(' ') => Some(AppAction::FmDiffToggleBlock),
+        KeyCode::Char('a') => Some(AppAction::FmDiffSetAll(true)),
+        KeyCode::Char('u') => Some(AppAction::FmDiffSetAll(false)),
+        KeyCode::Char('x') => Some(AppAction::FmDiffSwap),
+        KeyCode::Enter => {
+            dv.confirming = true;
+            None
+        }
+        KeyCode::Esc => Some(AppAction::FmDiffClose),
+        _ => None,
     }
 }
 
@@ -746,6 +882,12 @@ fn render_fm_popup(
             let title = format!(" Rename '{}' ", original_name);
             render_fm_text_input(frame, area, &title, field, theme);
         }
+        FileManagerPopup::DiffTarget(diff_state) => {
+            render_fm_diff_target(frame, area, diff_state, &state.hosts, view);
+        }
+        FileManagerPopup::DiffView(dv) => {
+            render_fm_diff_view(frame, area, dv, theme);
+        }
         FileManagerPopup::TransferProgress { .. } => {
             // Transfer progress is rendered in the preview zone, not as a floating popup.
         }
@@ -857,8 +999,9 @@ fn render_fm_host_picker(
     );
 }
 
-/// Renders a single-line text-input popup (mkdir / rename).
-fn render_fm_text_input(
+/// Renders a single-line text-input popup (mkdir / rename, and the compare
+/// picker's typed-path stages).
+pub(crate) fn render_fm_text_input(
     frame: &mut Frame,
     area: Rect,
     title: &str,
@@ -927,7 +1070,6 @@ fn render_fm_text_input(
     );
 }
 
-/// Renders the delete-confirmation popup for file manager items.
 fn render_fm_delete_confirm(
     frame: &mut Frame,
     area: Rect,
@@ -1030,7 +1172,7 @@ const MTIME_WIDTH: u16 = 16;
 const MTIME_MIN_PANEL_WIDTH: u16 = 48;
 
 /// Local-time "YYYY-MM-DD HH:MM" for a Unix timestamp, or blank when unknown.
-fn format_mtime(secs: Option<i64>) -> String {
+pub(crate) fn format_mtime(secs: Option<i64>) -> String {
     secs.and_then(|s| chrono::DateTime::from_timestamp(s, 0))
         .map(|t| {
             t.with_timezone(&chrono::Local)
@@ -1041,7 +1183,7 @@ fn format_mtime(secs: Option<i64>) -> String {
 }
 
 /// Human-readable file size string (e.g. "45.3K", "1.2M", "3.0G").
-fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;
     const GB: u64 = MB * 1024;
@@ -1060,7 +1202,7 @@ fn format_size(bytes: u64) -> String {
 /// Pads or cuts `name` to `width` cells. Measured as a string, the way ratatui
 /// places the size after it: per char, wide (CJK) names and emoji sequences come
 /// out the wrong length and push the size off its column.
-fn fit_name(name: &str, width: usize) -> String {
+pub(crate) fn fit_name(name: &str, width: usize) -> String {
     let full = name.width();
     if full <= width {
         return format!("{name}{}", " ".repeat(width - full));

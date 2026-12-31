@@ -7,6 +7,7 @@
 
 pub mod assets_api;
 pub mod config;
+pub mod diff;
 pub mod event;
 pub mod ssh;
 pub mod update;

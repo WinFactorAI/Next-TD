@@ -234,6 +234,10 @@ pub fn render_help(frame: &mut Frame, theme: &Theme) {
         Span::styled("  .", key_style),
         Span::styled("        Toggle hidden", desc_style),
     ]));
+    col2_lines.push(Line::from(vec![
+        Span::styled("  y", key_style),
+        Span::styled("        Compare", desc_style),
+    ]));
     if cfg!(windows) {
         col2_lines.push(Line::from(vec![
             Span::styled("  d", key_style),

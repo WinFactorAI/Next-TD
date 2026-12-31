@@ -50,3 +50,6 @@ vt100 = { package = "vt100-omnyssh", version = "0.15" }
 [build-dependencies]
 clap = { version = "4", features = ["derive"] }
 clap_mangen = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

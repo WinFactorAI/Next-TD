@@ -23,6 +23,7 @@ use commands::apisync::{
 use commands::auth::{answer_password, unlock_identity};
 use commands::autostart::{autostart_disable, autostart_enable, autostart_is_enabled};
 use commands::clipboard::read_clipboard;
+use commands::diff::{diff_apply, diff_open, write_local_file};
 use commands::hosts::{delete_host, list_hosts, refresh_metrics, reload_hosts, save_host};
 use commands::keysetup::start_key_setup;
 use commands::sftp::{
@@ -139,6 +140,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             list_local_dir,
             list_local_roots,
             preview_local_file,
+            diff_open,
+            diff_apply,
+            write_local_file,
             start_key_setup,
             tunnel_start,
             tunnel_stop,
@@ -433,11 +437,20 @@ mod tests {
 
     /// The committed bindings must match a fresh export — fails loudly on drift
     /// without mutating the tracked file (tech-gui.md §0.2 acceptance, §3.3).
+    /// With `NEXT_TD_REGEN_BINDINGS` set it instead writes the fresh export to
+    /// the tracked file — the regeneration without launching the app
+    /// (`NEXT_TD_REGEN_BINDINGS=1 cargo test -p next-td-gui
+    /// committed_bindings_are_in_sync`).
     #[test]
     fn committed_bindings_are_in_sync() {
         let tmp = std::env::temp_dir().join(format!("next-td-bindings-{}.ts", std::process::id()));
         export_bindings(&tmp);
         let generated = std::fs::read_to_string(&tmp).expect("read fresh bindings");
+        if std::env::var("NEXT_TD_REGEN_BINDINGS").is_ok() {
+            std::fs::write(BINDINGS_PATH, &generated).expect("write fresh bindings");
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
         let _ = std::fs::remove_file(&tmp);
 
         let committed = std::fs::read_to_string(BINDINGS_PATH).expect("read committed bindings");

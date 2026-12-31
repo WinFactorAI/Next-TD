@@ -29,6 +29,9 @@ tracing = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 
+# File-compare engine — the line diff the compare views are built on.
+similar = { workspace = true }
+
 # Async traits used as trait objects: password prompts, service providers
 async-trait = "0.1"
 

@@ -117,7 +117,10 @@ pub async fn import_api_data(
     db_connections: Vec<SqlConnectionInputDto>,
     sql_scripts: Vec<SqlScriptDto>,
 ) -> Result<ImportSummaryDto, CommandError> {
-    if hosts.is_empty() && snippets.is_empty() && db_connections.is_empty() && sql_scripts.is_empty()
+    if hosts.is_empty()
+        && snippets.is_empty()
+        && db_connections.is_empty()
+        && sql_scripts.is_empty()
     {
         return Err(CommandError {
             message: "nothing to import".to_owned(),
@@ -329,10 +332,14 @@ password = "kept-secret"
             tags: vec![],
         };
 
-        let summary =
-            import_api_data(vec![host], vec![snippet], vec![db_update, db_new], vec![sql_script])
-                .await
-                .expect("import must succeed against a parseable hosts.toml");
+        let summary = import_api_data(
+            vec![host],
+            vec![snippet],
+            vec![db_update, db_new],
+            vec![sql_script],
+        )
+        .await
+        .expect("import must succeed against a parseable hosts.toml");
         assert_eq!(summary.hosts_added, 1);
         assert_eq!(summary.hosts_updated, 0);
         assert_eq!(summary.snippets_added, 1);
@@ -352,7 +359,10 @@ password = "kept-secret"
         assert_eq!(scripts[0].name, "清理订单表");
         assert_eq!(scripts[0].content, "TRUNCATE TABLE orders;");
         assert_eq!(scripts[0].origin.as_deref(), Some("srv1"));
-        assert!(!load_snippets().unwrap().iter().any(|s| s.name == "清理订单表"));
+        assert!(!load_snippets()
+            .unwrap()
+            .iter()
+            .any(|s| s.name == "清理订单表"));
 
         // A re-sync with the same name updates in place (upsert semantics),
         // and stays out of the other three cargos.

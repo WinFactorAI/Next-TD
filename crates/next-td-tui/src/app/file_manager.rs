@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use next_td_core::diff::{self, AlignedRow, DiffKind, DiffOutcome, DiffSideSpec, DiffSides};
 use next_td_core::ssh::identity;
 use next_td_core::ssh::password::Prompter;
 use next_td_core::ssh::sftp::{self, FileEntry, SftpCommand, SftpManager};
@@ -159,6 +160,70 @@ pub enum FileManagerPopup {
         done: u64,
         total: u64,
     },
+    /// The compare-target picker: the file under the active panel's cursor is
+    /// the compare's base (left); this picks what it is compared with (the
+    /// target, right).
+    DiffTarget(DiffTargetState),
+    /// The side-by-side compare view.
+    DiffView(DiffViewState),
+}
+
+/// The compare-target picker's stage: the menu of three options, a typed
+/// path on the other pane's side, another host's picker, or that host's
+/// typed path.
+#[derive(Debug)]
+pub enum DiffTargetStage {
+    /// Choosing between the three options; `cursor` is the highlighted one.
+    Menu { cursor: usize },
+    /// Typing a path on the other pane's side (prefilled with the
+    /// same-named file there).
+    Path { field: FormField },
+    /// Choosing another host.
+    HostMenu { cursor: usize },
+    /// Typing the path on the chosen other host.
+    HostPath { host_name: String, field: FormField },
+}
+
+/// The compare-target picker's state.
+#[derive(Debug)]
+pub struct DiffTargetState {
+    /// Which stage of the pick the flow is at.
+    pub stage: DiffTargetStage,
+}
+
+/// The compare view's state: the outcome, the per-block decisions — `true`
+/// splices that block's **left** lines over its **right** ones — the cursor
+/// over the aligned rows, and the sides it ran on, for the write-back and
+/// the swap.
+#[derive(Debug)]
+pub struct DiffViewState {
+    /// What the compare found, plus each side's facts.
+    pub outcome: Box<DiffOutcome>,
+    /// The side-by-side rows, in file order.
+    pub rows: Vec<AlignedRow>,
+    /// One decision per block; `false` (the default) keeps the right side.
+    pub decisions: Vec<bool>,
+    /// The highlighted row.
+    pub cursor: usize,
+    /// First visible row; a [`std::cell::Cell`] so the render can persist the
+    /// computed scroll through a shared reference, the panels' own scroll.
+    pub scroll: std::cell::Cell<usize>,
+    /// The sides the compare ran on — the write-back goes to the right one,
+    /// and a swap re-runs through them the other way round.
+    pub sides: Box<DiffSides>,
+    /// The write-back confirm overlay is up.
+    pub confirming: bool,
+}
+
+impl DiffViewState {
+    /// Fresh decisions for a compare's blocks: every block kept, none
+    /// applied. (On the outcome's text; a metadata-only compare has none.)
+    pub fn fresh_decisions(outcome: &DiffOutcome) -> Vec<bool> {
+        match &outcome.kind {
+            DiffKind::Text(diff) => vec![false; diff.blocks.len()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// All UI state for the File Manager screen.
@@ -174,6 +239,9 @@ pub struct FileManagerView {
     pub connected_host: Option<String>,
     /// SFTP connection in progress (shows "Connecting..." indicator).
     pub sftp_connecting: bool,
+    /// A file compare in flight (its picker or view shows nothing yet); the
+    /// verdict arrives as `DiffReady`/`DiffFailed`. Cleared on any outcome.
+    pub diff_comparing: bool,
     /// Copy clipboard.
     pub clipboard: Option<FmClipboard>,
     /// Active popup, if any.
@@ -363,6 +431,312 @@ impl App {
                 }
             }
         });
+    }
+
+    // -----------------------------------------------------------------------
+    // File compare
+    // -----------------------------------------------------------------------
+
+    /// A pane's child path: `dir/name`, without doubling the separator at
+    /// root — the same join the core makes of a remote listing.
+    fn fm_diff_join(dir: &str, name: &str) -> String {
+        if dir.ends_with('/') {
+            format!("{dir}{name}")
+        } else {
+            format!("{dir}/{name}")
+        }
+    }
+
+    /// The compare's base (left) side: the file under the active panel's
+    /// cursor. `None` when the cursor is not on a plain file.
+    fn fm_diff_base(&self) -> Option<DiffSideSpec> {
+        let active_local = self.view.file_manager.active_panel == FmPanel::Local;
+        let entry = self.active_fm_panel_ref().cursor_entry()?;
+        (!entry.is_dir && entry.name != "..").then(|| {
+            let path = entry.path.clone();
+            if active_local {
+                DiffSideSpec::Local { path }
+            } else {
+                DiffSideSpec::Remote { path }
+            }
+        })
+    }
+
+    /// A target path on the side the base did not come from — the pane it
+    /// should be read through.
+    fn fm_diff_other_side(&self, path: String) -> DiffSideSpec {
+        let active_local = self.view.file_manager.active_panel == FmPanel::Local;
+        if active_local {
+            DiffSideSpec::Remote { path }
+        } else {
+            DiffSideSpec::Local { path }
+        }
+    }
+
+    /// Opens the compare-target picker for the file under the active panel's
+    /// cursor (y). A directory or the `..` row has nothing to compare.
+    pub(crate) fn fm_open_diff_target(&mut self) {
+        if self.fm_diff_base().is_none() {
+            return;
+        }
+        self.view.file_manager.popup = Some(FileManagerPopup::DiffTarget(DiffTargetState {
+            stage: DiffTargetStage::Menu { cursor: 0 },
+        }));
+    }
+
+    /// Confirms the highlighted compare-target option. `0` runs the compare
+    /// against the other pane's same-named file — the usual "what does the
+    /// other side's copy of this look like" ask; `1` moves to typing a path
+    /// there; anything else moves to picking another host.
+    pub(crate) fn fm_diff_target_select(&mut self, option: usize) {
+        let Some(base) = self.fm_diff_base() else {
+            return;
+        };
+        let fm = &self.view.file_manager;
+        let active_local = fm.active_panel == FmPanel::Local;
+        let entry_name = self
+            .active_fm_panel_ref()
+            .cursor_entry()
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        let other_dir = if active_local {
+            fm.remote.cwd.clone()
+        } else {
+            fm.local.cwd.clone()
+        };
+        match option {
+            // The other pane's same-named file — runs right away.
+            0 => {
+                let right = self.fm_diff_other_side(Self::fm_diff_join(&other_dir, &entry_name));
+                if self.fm_diff_send(base, right) {
+                    self.view.file_manager.popup = None;
+                }
+            }
+            // A typed path on the other pane's side.
+            1 => {
+                let prefill = Self::fm_diff_join(&other_dir, &entry_name);
+                self.view.file_manager.popup =
+                    Some(FileManagerPopup::DiffTarget(DiffTargetState {
+                        stage: DiffTargetStage::Path {
+                            field: FormField::with_value(&prefill),
+                        },
+                    }));
+            }
+            // A file on another host.
+            _ => {
+                self.view.file_manager.popup =
+                    Some(FileManagerPopup::DiffTarget(DiffTargetState {
+                        stage: DiffTargetStage::HostMenu { cursor: 0 },
+                    }));
+            }
+        }
+    }
+
+    /// Confirms a typed compare-target path. A host named with it means the
+    /// path is on that host; without one, the path is on the side the base
+    /// did not come from.
+    pub(crate) async fn fm_diff_target_path(&mut self, host_name: Option<String>, path: String) {
+        let Some(base) = self.fm_diff_base() else {
+            self.view.file_manager.popup = None;
+            return;
+        };
+        let right = match host_name.as_deref() {
+            Some(name) => {
+                let host = {
+                    let state = self.state.read().await;
+                    state.hosts.iter().find(|h| h.name == name).cloned()
+                };
+                let Some(host) = host else {
+                    self.view.file_manager.popup = None;
+                    self.view.status_message = Some(format!("Unknown host '{name}'."));
+                    return;
+                };
+                DiffSideSpec::RemoteHost {
+                    host: Box::new(host),
+                    path,
+                }
+            }
+            None => self.fm_diff_other_side(path),
+        };
+        if self.fm_diff_send(base, right) {
+            self.view.file_manager.popup = None;
+        }
+    }
+
+    /// Moves the host picker inside the compare-target flow. Bound by the
+    /// host list, so the cursor stops at its end.
+    pub(crate) async fn fm_diff_host_nav(&mut self, delta: i8) {
+        let Some(FileManagerPopup::DiffTarget(state)) = &mut self.view.file_manager.popup else {
+            return;
+        };
+        let DiffTargetStage::HostMenu { cursor } = &mut state.stage else {
+            return;
+        };
+        let hosts_len = self.state.read().await.hosts.len();
+        if hosts_len == 0 {
+            return;
+        }
+        if delta > 0 {
+            *cursor = (*cursor + 1).min(hosts_len - 1);
+        } else {
+            *cursor = cursor.saturating_sub(1);
+        }
+    }
+
+    /// Confirms the highlighted host in the compare-target flow: moves to
+    /// typing the path on it.
+    pub(crate) async fn fm_diff_host_select(&mut self, idx: usize) {
+        let host = {
+            let state = self.state.read().await;
+            state.hosts.get(idx).cloned()
+        };
+        let Some(FileManagerPopup::DiffTarget(state)) = &mut self.view.file_manager.popup else {
+            return;
+        };
+        let DiffTargetStage::HostMenu { .. } = &state.stage else {
+            return;
+        };
+        let Some(host) = host else {
+            self.view.file_manager.popup = None;
+            return;
+        };
+        state.stage = DiffTargetStage::HostPath {
+            host_name: host.name,
+            field: FormField::default(),
+        };
+    }
+
+    /// Sends a compare out. Its verdict is the `DiffReady`/`DiffFailed` pair —
+    /// a read, not a queue-counted op, so nothing waits on an `SftpOpDone`
+    /// for it — but the queue must be idle, so the compare's own reads, and
+    /// its second-host login when there is one, never interleave with a
+    /// queued op. Returns whether it went.
+    fn fm_diff_send(&mut self, left: DiffSideSpec, right: DiffSideSpec) -> bool {
+        if self.sftp_busy() {
+            return false;
+        }
+        let Some(mgr) = self.sftp_manager.clone() else {
+            self.view.status_message = Some("Not connected to a host.".to_string());
+            return false;
+        };
+        self.view.file_manager.diff_comparing = true;
+        mgr.send(SftpCommand::DiffCompare {
+            left,
+            right,
+            prompt_tx: self.core_tx.clone(),
+        });
+        true
+    }
+
+    /// Re-compares with the sides exchanged (x): the apply direction
+    /// (left → right) is the only one there is, so the other way round is
+    /// this way round. The view stays on its old outcome until the new one
+    /// lands.
+    pub(crate) fn fm_diff_swap(&mut self) {
+        if self.view.file_manager.diff_comparing {
+            // A swap is already in flight; the verdict replaces the view.
+            return;
+        }
+        let Some(FileManagerPopup::DiffView(dv)) = &self.view.file_manager.popup else {
+            return;
+        };
+        let left = dv.sides.right.clone();
+        let right = dv.sides.left.clone();
+        self.fm_diff_send(left, right);
+    }
+
+    /// A write-back's shared prelude: the queue must be idle, a session
+    /// must be open, and the progress popup covers the write from its
+    /// dispatch to its done. Returns the transfer id to write under.
+    fn fm_diff_write_transfer_id(&mut self, filename: &str) -> Option<TransferId> {
+        if self.sftp_busy() {
+            return None;
+        }
+        if self.sftp_manager.is_none() {
+            self.view.status_message = Some("Not connected to a host.".to_string());
+            return None;
+        }
+        let transfer_id = self.next_transfer_id;
+        self.next_transfer_id += 1;
+        self.view.file_manager.active_transfer = Some(transfer_id);
+        self.view.file_manager.popup = Some(FileManagerPopup::TransferProgress {
+            transfer_id,
+            filename: filename.to_string(),
+            done: 0,
+            total: 0,
+        });
+        Some(transfer_id)
+    }
+
+    /// Writes the merge of the applied blocks to the target side (the right
+    /// one). A local write runs inline and refreshes the local listing; a
+    /// remote one goes through the op queue — this host's session as a
+    /// whole-file write, another host's as a login of its own inside the
+    /// write — so the progress popup and the queue's discipline cover both.
+    pub(crate) async fn fm_diff_write(&mut self) {
+        let (merged, target) = {
+            let Some(FileManagerPopup::DiffView(dv)) = &self.view.file_manager.popup else {
+                return;
+            };
+            let DiffKind::Text(diff) = &dv.outcome.kind else {
+                return;
+            };
+            if !dv.decisions.iter().any(|&apply| apply) {
+                // Nothing decided: nothing to write.
+                return;
+            }
+            let merged = diff::apply_blocks(diff, &dv.decisions);
+            (merged, dv.sides.right.clone())
+        };
+        match target {
+            DiffSideSpec::Local { path } => {
+                let cwd = self.view.file_manager.local.cwd.clone();
+                let tx = self.core_tx.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = diff::write_local_file(&path, &merged).await {
+                        let _ = tx.send(CoreEvent::Error(format!("{e:#}"))).await;
+                        return;
+                    }
+                    // The local panel's listing shows the new size and mtime.
+                    match sftp::list_local_dir(&cwd).await {
+                        Ok(entries) => {
+                            let _ = tx
+                                .send(CoreEvent::LocalDirListed { path: cwd, entries })
+                                .await;
+                        }
+                        Err(e) => tracing::warn!("Local refresh failed: {e}"),
+                    }
+                });
+                self.view.file_manager.popup = None;
+                self.view.status_message = Some("Wrote the merge.".to_string());
+            }
+            DiffSideSpec::Remote { path } => {
+                // This session's host — the editor's whole-file write, with
+                // the queue's progress and discipline.
+                let Some(transfer_id) = self.fm_diff_write_transfer_id(&filename_of(&path)) else {
+                    return;
+                };
+                self.sftp_queue.push_back(SftpCommand::WriteWhole {
+                    remote: path,
+                    content: merged,
+                    transfer_id,
+                });
+                self.send_next_op();
+            }
+            DiffSideSpec::RemoteHost { host, path } => {
+                let Some(transfer_id) = self.fm_diff_write_transfer_id(&filename_of(&path)) else {
+                    return;
+                };
+                self.sftp_queue.push_back(SftpCommand::DiffWriteRemote {
+                    host,
+                    path,
+                    content: merged,
+                    transfer_id,
+                    prompt_tx: self.core_tx.clone(),
+                });
+                self.send_next_op();
+            }
+        }
     }
 
     /// Enters the directory under the cursor in the active panel.
@@ -1228,5 +1602,252 @@ mod tests {
         );
         assert!(!progress_shown(&app));
         assert_eq!(app.view.file_manager.pending_ops, 0);
+    }
+
+    // --- File compare -------------------------------------------------------
+
+    use next_td_core::diff::{aligned_rows, DiffBlock, LineSpan, SideMeta, TextDiff};
+
+    /// Two replaced lines, one per block: left `1 A 2 B` against right
+    /// `1 X 2 Y`. Four aligned rows — the blocks sit under rows 1 and 3.
+    fn two_block_diff() -> TextDiff {
+        TextDiff {
+            left_lines: ["1\n", "A\n", "2\n", "B\n"].map(String::from).to_vec(),
+            right_lines: ["1\n", "X\n", "2\n", "Y\n"].map(String::from).to_vec(),
+            blocks: vec![
+                DiffBlock {
+                    left: LineSpan { start: 1, len: 1 },
+                    right: LineSpan { start: 1, len: 1 },
+                },
+                DiffBlock {
+                    left: LineSpan { start: 3, len: 1 },
+                    right: LineSpan { start: 3, len: 1 },
+                },
+            ],
+        }
+    }
+
+    /// A compare view over [`two_block_diff`], cursor on the first block's
+    /// row, nothing applied.
+    fn diff_view_state() -> DiffViewState {
+        let diff = two_block_diff();
+        let rows = aligned_rows(&diff);
+        DiffViewState {
+            outcome: Box::new(DiffOutcome {
+                kind: DiffKind::Text(Box::new(diff)),
+                left: SideMeta {
+                    path: "/l/app.conf".to_string(),
+                    size: 8,
+                    modified: None,
+                    sha256: "aa".to_string(),
+                },
+                right: SideMeta {
+                    path: "/srv/app.conf".to_string(),
+                    size: 8,
+                    modified: None,
+                    sha256: "bb".to_string(),
+                },
+            }),
+            rows,
+            decisions: vec![false, false],
+            cursor: 1,
+            scroll: std::cell::Cell::new(0),
+            sides: Box::new(DiffSides {
+                left: DiffSideSpec::Local {
+                    path: "/l/app.conf".to_string(),
+                },
+                right: DiffSideSpec::Remote {
+                    path: "/srv/app.conf".to_string(),
+                },
+            }),
+            confirming: false,
+        }
+    }
+
+    fn decisions(app: &App) -> Vec<bool> {
+        match &app.view.file_manager.popup {
+            Some(FileManagerPopup::DiffView(dv)) => dv.decisions.clone(),
+            _ => panic!("no compare view open"),
+        }
+    }
+
+    #[tokio::test]
+    async fn toggling_the_block_under_the_cursor_flips_its_decision() {
+        let mut app = App::default();
+        app.view.file_manager.popup = Some(FileManagerPopup::DiffView(diff_view_state()));
+        // The equal row above the block decides nothing.
+        app.process_action(Some(AppAction::FmDiffCursor(-1)))
+            .await
+            .unwrap();
+        app.process_action(Some(AppAction::FmDiffToggleBlock))
+            .await
+            .unwrap();
+        assert_eq!(decisions(&app), [false, false]);
+        // Back onto the first block's row: Space flips that block only.
+        app.process_action(Some(AppAction::FmDiffCursor(1)))
+            .await
+            .unwrap();
+        app.process_action(Some(AppAction::FmDiffToggleBlock))
+            .await
+            .unwrap();
+        assert_eq!(decisions(&app), [true, false]);
+        // Apply-all and reset set and clear every decision at once.
+        app.process_action(Some(AppAction::FmDiffSetAll(true)))
+            .await
+            .unwrap();
+        assert_eq!(decisions(&app), [true, true]);
+        app.process_action(Some(AppAction::FmDiffSetAll(false)))
+            .await
+            .unwrap();
+        assert_eq!(decisions(&app), [false, false]);
+    }
+
+    #[tokio::test]
+    async fn the_confirm_write_waits_for_the_queue_and_a_session() {
+        let mut app = App::default();
+        let mut dv = diff_view_state();
+        dv.decisions = vec![true, false];
+        app.view.file_manager.popup = Some(FileManagerPopup::DiffView(dv));
+        // A batch still running: the write waits, nothing is enqueued, the
+        // view stays open behind the answer.
+        app.view.file_manager.pending_ops = 1;
+        app.process_action(Some(AppAction::FmDiffConfirmWrite))
+            .await
+            .unwrap();
+        assert!(app.sftp_queue.is_empty());
+        assert!(matches!(
+            app.view.file_manager.popup,
+            Some(FileManagerPopup::DiffView(_))
+        ));
+        assert_eq!(
+            app.view.status_message.as_deref(),
+            Some("Wait for the running operation to finish.")
+        );
+        // Queue idle but no session open: the remote write cannot go either.
+        app.view.file_manager.pending_ops = 0;
+        app.process_action(Some(AppAction::FmDiffConfirmWrite))
+            .await
+            .unwrap();
+        assert!(app.sftp_queue.is_empty());
+        assert_eq!(
+            app.view.status_message.as_deref(),
+            Some("Not connected to a host.")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_confirm_write_merges_applied_blocks_into_a_local_target() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("app.conf");
+        std::fs::write(&path, "1\nX\n2\nY\n").expect("seed");
+        let mut app = App::default();
+        let mut dv = diff_view_state();
+        dv.decisions = vec![true, false];
+        dv.sides = Box::new(DiffSides {
+            left: DiffSideSpec::Remote {
+                path: "/srv/app.conf".to_string(),
+            },
+            right: DiffSideSpec::Local {
+                path: path.to_string_lossy().into_owned(),
+            },
+        });
+        app.view.file_manager.popup = Some(FileManagerPopup::DiffView(dv));
+        app.process_action(Some(AppAction::FmDiffConfirmWrite))
+            .await
+            .unwrap();
+        assert_eq!(app.view.status_message.as_deref(), Some("Wrote the merge."));
+        assert!(app.view.file_manager.popup.is_none());
+        // The write runs in the background: wait for the merged content —
+        // the first block applied, the second kept.
+        let mut written = String::new();
+        for _ in 0..200 {
+            written = std::fs::read_to_string(&path).unwrap_or_default();
+            if written == "1\nA\n2\nY\n" {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(written, "1\nA\n2\nY\n");
+    }
+
+    #[tokio::test]
+    async fn a_diff_ready_event_opens_the_compare_view() {
+        let mut app = App::default();
+        app.view.file_manager.diff_comparing = true;
+        let outcome = DiffOutcome {
+            kind: DiffKind::Text(Box::new(two_block_diff())),
+            left: SideMeta {
+                path: "/l/app.conf".to_string(),
+                size: 8,
+                modified: None,
+                sha256: "aa".to_string(),
+            },
+            right: SideMeta {
+                path: "/srv/app.conf".to_string(),
+                size: 8,
+                modified: None,
+                sha256: "bb".to_string(),
+            },
+        };
+        let sides = DiffSides {
+            left: DiffSideSpec::Local {
+                path: "/l/app.conf".to_string(),
+            },
+            right: DiffSideSpec::Remote {
+                path: "/srv/app.conf".to_string(),
+            },
+        };
+        app.handle_core_event(CoreEvent::DiffReady {
+            outcome: Box::new(outcome),
+            sides: Box::new(sides),
+        })
+        .await
+        .unwrap();
+        assert!(!app.view.file_manager.diff_comparing);
+        let Some(FileManagerPopup::DiffView(dv)) = &app.view.file_manager.popup else {
+            panic!("compare view did not open");
+        };
+        assert_eq!(dv.rows.len(), 4);
+        assert_eq!(
+            dv.decisions,
+            [false, false],
+            "fresh decisions, nothing applied"
+        );
+        assert_eq!(dv.cursor, 0);
+    }
+
+    #[tokio::test]
+    async fn a_diff_failed_event_clears_the_wait_but_keeps_an_open_view() {
+        let mut app = App::default();
+        app.view.file_manager.diff_comparing = true;
+        app.handle_core_event(CoreEvent::DiffFailed {
+            reason: "no such file".to_string(),
+        })
+        .await
+        .unwrap();
+        assert!(!app.view.file_manager.diff_comparing);
+        assert!(app.view.file_manager.popup.is_none());
+        assert_eq!(
+            app.view.status_message.as_deref(),
+            Some("Compare failed: no such file")
+        );
+        // A view already open — a swap that failed — stands; only the wait
+        // clears and the reason is reported.
+        app.view.file_manager.popup = Some(FileManagerPopup::DiffView(diff_view_state()));
+        app.view.file_manager.diff_comparing = true;
+        app.handle_core_event(CoreEvent::DiffFailed {
+            reason: "login refused".to_string(),
+        })
+        .await
+        .unwrap();
+        assert!(!app.view.file_manager.diff_comparing);
+        assert!(matches!(
+            app.view.file_manager.popup,
+            Some(FileManagerPopup::DiffView(_))
+        ));
+        assert_eq!(
+            app.view.status_message.as_deref(),
+            Some("Compare failed: login refused")
+        );
     }
 }

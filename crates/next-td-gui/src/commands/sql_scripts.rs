@@ -55,7 +55,9 @@ async fn load() -> Result<Vec<SqlScript>, CommandError> {
 }
 
 /// Load the list, apply `mutate`, and write it back atomically off the async worker.
-async fn persist(mutate: impl FnOnce(&mut Vec<SqlScript>) + Send + 'static) -> Result<(), CommandError> {
+async fn persist(
+    mutate: impl FnOnce(&mut Vec<SqlScript>) + Send + 'static,
+) -> Result<(), CommandError> {
     spawn_blocking(move || {
         let mut scripts = load_scripts()?;
         mutate(&mut scripts);

@@ -670,6 +670,76 @@ impl App {
             }
 
             // ---------------------------------------------------------------
+            // File Manager compare actions
+            // ---------------------------------------------------------------
+            AppAction::FmOpenDiffTarget => {
+                self.fm_open_diff_target();
+            }
+
+            AppAction::FmDiffTargetSelect(option) => {
+                self.fm_diff_target_select(option);
+            }
+
+            AppAction::FmDiffTargetPath { host_name, path } => {
+                self.fm_diff_target_path(host_name, path).await;
+            }
+
+            AppAction::FmDiffHostNav(delta) => {
+                self.fm_diff_host_nav(delta).await;
+            }
+
+            AppAction::FmDiffHostSelect(idx) => {
+                self.fm_diff_host_select(idx).await;
+            }
+
+            AppAction::FmDiffCursor(delta) => {
+                let Some(FileManagerPopup::DiffView(dv)) = &mut self.view.file_manager.popup else {
+                    return Ok(());
+                };
+                let last = dv.rows.len().saturating_sub(1);
+                if delta > 0 {
+                    dv.cursor = (dv.cursor + 1).min(last);
+                } else {
+                    dv.cursor = dv.cursor.saturating_sub(1);
+                }
+            }
+
+            AppAction::FmDiffToggleBlock => {
+                let Some(FileManagerPopup::DiffView(dv)) = &mut self.view.file_manager.popup else {
+                    return Ok(());
+                };
+                // The row under the cursor names the block whose decision
+                // toggles; an equal row toggles nothing.
+                let Some(block) = dv.rows.get(dv.cursor).and_then(|r| r.block) else {
+                    return Ok(());
+                };
+                let Some(decision) = dv.decisions.get_mut(block as usize) else {
+                    return Ok(());
+                };
+                *decision = !*decision;
+            }
+
+            AppAction::FmDiffSetAll(apply) => {
+                let Some(FileManagerPopup::DiffView(dv)) = &mut self.view.file_manager.popup else {
+                    return Ok(());
+                };
+                dv.decisions.iter_mut().for_each(|d| *d = apply);
+            }
+
+            AppAction::FmDiffSwap => {
+                self.fm_diff_swap();
+            }
+
+            AppAction::FmDiffConfirmWrite => {
+                // The confirm overlay asked first (Enter); y answered it.
+                self.fm_diff_write().await;
+            }
+
+            AppAction::FmDiffClose => {
+                self.view.file_manager.popup = None;
+            }
+
+            // ---------------------------------------------------------------
             // Terminal multi-session actions
             // ---------------------------------------------------------------
             AppAction::TermInput(bytes) => {

@@ -22,6 +22,7 @@ use crate::ui::theme::Theme;
 use next_td_core::config;
 use next_td_core::config::app_config::AppConfig;
 use next_td_core::config::snippets::Snippet;
+use next_td_core::diff::{aligned_rows, DiffKind};
 use next_td_core::event::{CoreEvent, Metrics, ServiceKind, TransferId};
 use next_td_core::ssh::client::{ConnectionStatus, Host};
 use next_td_core::ssh::pool::PollManager;
@@ -1116,6 +1117,46 @@ impl App {
             CoreEvent::FilePreviewReady { path, content } => {
                 self.view.file_manager.preview_content = Some(content);
                 self.view.file_manager.preview_path = Some(path);
+            }
+
+            CoreEvent::DiffReady { outcome, sides } => {
+                let fm = &mut self.view.file_manager;
+                if !fm.diff_comparing {
+                    // A compare nobody is waiting on anymore — closed, or
+                    // superseded by a later one. Nothing to show.
+                    return Ok(());
+                }
+                fm.diff_comparing = false;
+                // The rows only exist for a text compare; a metadata-only
+                // one (identical, binary, past the cap) shows its facts
+                // without them.
+                let rows = match &outcome.kind {
+                    DiffKind::Text(diff) => aligned_rows(diff),
+                    _ => Vec::new(),
+                };
+                // The decisions borrow the outcome, so they are built before
+                // it moves into the view state below.
+                let decisions = DiffViewState::fresh_decisions(&outcome);
+                fm.popup = Some(FileManagerPopup::DiffView(DiffViewState {
+                    outcome,
+                    rows,
+                    decisions,
+                    cursor: 0,
+                    scroll: std::cell::Cell::new(0),
+                    sides,
+                    confirming: false,
+                }));
+            }
+
+            CoreEvent::DiffFailed { reason } => {
+                let fm = &mut self.view.file_manager;
+                fm.diff_comparing = false;
+                // A swap that failed leaves the view it was swapping on its
+                // old outcome — that one still stands.
+                if !matches!(fm.popup, Some(FileManagerPopup::DiffView { .. })) {
+                    fm.popup = None;
+                }
+                self.view.status_message = Some(format!("Compare failed: {reason}"));
             }
 
             // The GUI viewer's paged reads; the TUI never issues them.

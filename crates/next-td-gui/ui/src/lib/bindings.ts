@@ -375,6 +375,42 @@ async previewLocalFile(path: string) : Promise<Result<string, CommandError>> {
 }
 },
 /**
+ * Compares two files, `left` the base and `right` the target (tech-gui.md
+ * §4.2). A `local` side is read from disk; a `remote` one through its
+ * session's manager, beside that session's transfer queue the way a deep
+ * search runs, so a compare never waits behind a transfer. The whole
+ * blocks — comes back in one piece.
+ */
+async diffOpen(left: DiffEndpointDto, right: DiffEndpointDto) : Promise<Result<DiffResultDto, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("diff_open", { left, right }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Builds a merge's whole-file content from a text compare: every block
+ * whose decision is `true` spliced in **left → right**, the rest of the
+ * right side kept line for line. Pure, and direct — the caller then writes
+ * it to whichever side the target is.
+ */
+async diffApply(diff: DiffTextDto, decisions: boolean[]) : Promise<string> {
+    return await TAURI_INVOKE("diff_apply", { diff, decisions });
+},
+/**
+ * Writes a compare merge's content to a local file (tech-gui.md §4.2),
+ * whole — the local counterpart of the editor's `sftp_write`.
+ */
+async writeLocalFile(path: string, content: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("write_local_file", { path, content }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Start auto key-setup for `host_name` (tech-gui.md §4.2). Fire-and-forget: the flow
  * runs on a background task and reports via `key-setup-*` events, mirroring the core's
  * own model. Resolving the full host record (secrets included) stays backend-side
@@ -898,6 +934,44 @@ export type CommandError = { message: string }
  */
 export type ConnectionStatusDto = { kind: "unknown" } | { kind: "connecting" } | { kind: "connected" } | { kind: "failed"; message: string }
 /**
+ * One block of a text compare: the lines it replaces on each side. A side's
+ * `len` of `0` is an insertion or a deletion on the other.
+ */
+export type DiffBlockDto = { left: LineSpanDto; right: LineSpanDto }
+/**
+ * One side of a compare the frontend picked: a local file, or a remote one
+ * on an open SFTP session (tech-gui.md §4.1). Inbound only — `diff_open`
+ * resolves the session's manager from the id.
+ */
+export type DiffEndpointDto = 
+/**
+ * A file on the local machine.
+ */
+{ kind: "local"; path: string } | 
+/**
+ * A file on the host of an open SFTP session.
+ */
+{ kind: "remote"; sessionId: number; path: string }
+/**
+ * What a compare found (tech-gui.md §4.1). Internally tagged on `kind`, like
+ * `TunnelStatusDto`: `same` is byte-identical; `text` carries the text the
+ * side-by-side view renders and the per-block apply works over; `binary`
+ * and `tooLarge` are metadata-only — nothing to apply.
+ */
+export type DiffKindDto = { kind: "same" } | { kind: "text"; diff: DiffTextDto } | { kind: "binary" } | { kind: "tooLarge" }
+/**
+ * A compare's whole result: what kind of difference, plus each side's
+ * facts.
+ */
+export type DiffResultDto = { kind: DiffKindDto; left: SideMetaDto; right: SideMetaDto }
+/**
+ * The text of a text compare: the line arrays with their endings kept,
+ * and the blocks (tech-gui.md §4.1). Outbound inside `DiffKindDto::Text`,
+ * inbound again for `diff_apply`'s merge — which splices the chosen
+ * blocks' **left** lines over the **right** ones.
+ */
+export type DiffTextDto = { leftLines: string[]; rightLines: string[]; blocks: DiffBlockDto[] }
+/**
  * One filesystem mount of the host-details disk table.
  */
 export type DiskDto = { mount: string; percent: number; usedKb: number; totalKb: number }
@@ -1009,6 +1083,11 @@ export type KeySetupRollback = { hostName: string; result: string }
  */
 export type KeySetupStepDto = { index: number; total: number; description: string }
 /**
+ * A half-open `[start, start + len)` range of lines, 0-based — the line
+ * numbers rendered are `start + 1`.
+ */
+export type LineSpanDto = { start: number; len: number }
+/**
  * One `ssh -L` rule (tech-gui.md §4.1): listen on `bindAddress:bindPort` here and
  * reach `remoteHost:remotePort` as the host resolves it. No `bindAddress` means the
  * loopback, as with ssh.
@@ -1101,6 +1180,12 @@ export type SftpDisconnected = { sessionId: number; reason: string }
  * §4.3). The core's `Result<(), String>` is flattened to `ok` + an optional `error`.
  */
 export type SftpOpDone = { sessionId: number; ok: boolean; error?: string | null }
+/**
+ * The facts a compare shows about one side (tech-gui.md §4.1). `modified` is
+ * Unix seconds (`null` when unknown); `sha256` is the hex hash, equal hashes
+ * being an equal file.
+ */
+export type SideMetaDto = { path: string; size: number; modified: number | null; sha256: string }
 /**
  * A saved command snippet as the frontend sees it (tech-gui.md §4.1). Crosses the
  * boundary both ways — outbound for `list_snippets`, inbound for `save_snippet` —

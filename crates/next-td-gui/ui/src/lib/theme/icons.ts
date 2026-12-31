@@ -42,4 +42,6 @@ export type IconName =
   | 'chevron-right'
   | 'panel-left'
   | 'panel-bottom'
+  | 'swap'
+  | 'compare'
   | 'database';

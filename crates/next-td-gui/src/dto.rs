@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use next_td_core::config::app_config::UpdateConfig;
 use next_td_core::config::snippets::{Snippet, SnippetScope};
+use next_td_core::diff::{DiffBlock, DiffKind, DiffOutcome, LineSpan, SideMeta, TextDiff};
 use next_td_core::event::{
     DetectedService, DiskInfo, MetricValue, Metrics, ProcessInfo, ServiceKind, ServiceMetric,
 };
@@ -326,6 +327,89 @@ pub struct TransferProgressDto {
     pub total: u64,
 }
 
+/// One side of a compare the frontend picked: a local file, or a remote one
+/// on an open SFTP session (tech-gui.md §4.1). Inbound only — `diff_open`
+/// resolves the session's manager from the id.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffEndpointDto {
+    /// A file on the local machine.
+    Local { path: String },
+    /// A file on the host of an open SFTP session.
+    Remote {
+        /// Enum fields do not take the enum's `rename_all`, so this one is
+        /// renamed by hand to the boundary's camelCase.
+        #[serde(rename = "sessionId")]
+        session_id: u64,
+        path: String,
+    },
+}
+
+/// The facts a compare shows about one side (tech-gui.md §4.1). `modified` is
+/// Unix seconds (`null` when unknown); `sha256` is the hex hash, equal hashes
+/// being an equal file.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SideMetaDto {
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub sha256: String,
+}
+
+/// A half-open `[start, start + len)` range of lines, 0-based — the line
+/// numbers rendered are `start + 1`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LineSpanDto {
+    pub start: u32,
+    pub len: u32,
+}
+
+/// One block of a text compare: the lines it replaces on each side. A side's
+/// `len` of `0` is an insertion or a deletion on the other.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBlockDto {
+    pub left: LineSpanDto,
+    pub right: LineSpanDto,
+}
+
+/// The text of a text compare: the line arrays with their endings kept,
+/// and the blocks (tech-gui.md §4.1). Outbound inside `DiffKindDto::Text`,
+/// inbound again for `diff_apply`'s merge — which splices the chosen
+/// blocks' **left** lines over the **right** ones.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffTextDto {
+    pub left_lines: Vec<String>,
+    pub right_lines: Vec<String>,
+    pub blocks: Vec<DiffBlockDto>,
+}
+
+/// What a compare found (tech-gui.md §4.1). Internally tagged on `kind`, like
+/// `TunnelStatusDto`: `same` is byte-identical; `text` carries the text the
+/// side-by-side view renders and the per-block apply works over; `binary`
+/// and `tooLarge` are metadata-only — nothing to apply.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffKindDto {
+    Same,
+    Text { diff: DiffTextDto },
+    Binary,
+    TooLarge,
+}
+
+/// A compare's whole result: what kind of difference, plus each side's
+/// facts.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffResultDto {
+    pub kind: DiffKindDto,
+    pub left: SideMetaDto,
+    pub right: SideMetaDto,
+}
+
 /// A newer release the app can offer (tech-gui.md §4.1). `version` is the latest
 /// version (no leading `v`); `url` is the release page; `canSelfUpdate` mirrors the
 /// core's self-update eligibility. The core `UpdateInfo` has no release-notes field, so
@@ -379,6 +463,85 @@ impl From<&HostSource> for HostSourceDto {
         match source {
             HostSource::SshConfig => Self::SshConfig,
             HostSource::Manual => Self::Manual,
+        }
+    }
+}
+
+impl From<&LineSpan> for LineSpanDto {
+    fn from(span: &LineSpan) -> Self {
+        Self {
+            start: span.start,
+            len: span.len,
+        }
+    }
+}
+
+impl From<LineSpanDto> for LineSpan {
+    fn from(span: LineSpanDto) -> Self {
+        Self {
+            start: span.start,
+            len: span.len,
+        }
+    }
+}
+
+impl From<&DiffBlock> for DiffBlockDto {
+    fn from(block: &DiffBlock) -> Self {
+        Self {
+            left: (&block.left).into(),
+            right: (&block.right).into(),
+        }
+    }
+}
+
+impl From<DiffBlockDto> for DiffBlock {
+    fn from(block: DiffBlockDto) -> Self {
+        Self {
+            left: block.left.into(),
+            right: block.right.into(),
+        }
+    }
+}
+
+impl From<&SideMeta> for SideMetaDto {
+    fn from(meta: &SideMeta) -> Self {
+        Self {
+            path: meta.path.clone(),
+            size: meta.size,
+            modified: meta.modified,
+            sha256: meta.sha256.clone(),
+        }
+    }
+}
+
+impl From<DiffTextDto> for TextDiff {
+    fn from(dto: DiffTextDto) -> Self {
+        Self {
+            left_lines: dto.left_lines,
+            right_lines: dto.right_lines,
+            blocks: dto.blocks.into_iter().map(DiffBlock::from).collect(),
+        }
+    }
+}
+
+impl From<&DiffOutcome> for DiffResultDto {
+    fn from(outcome: &DiffOutcome) -> Self {
+        let kind = match &outcome.kind {
+            DiffKind::Same => DiffKindDto::Same,
+            DiffKind::Text(diff) => DiffKindDto::Text {
+                diff: DiffTextDto {
+                    left_lines: diff.left_lines.clone(),
+                    right_lines: diff.right_lines.clone(),
+                    blocks: diff.blocks.iter().map(DiffBlockDto::from).collect(),
+                },
+            },
+            DiffKind::Binary => DiffKindDto::Binary,
+            DiffKind::TooLarge => DiffKindDto::TooLarge,
+        };
+        Self {
+            kind,
+            left: (&outcome.left).into(),
+            right: (&outcome.right).into(),
         }
     }
 }

@@ -168,5 +168,15 @@
     <ellipse cx="12" cy="5" rx="8" ry="3" />
     <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
     <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+  {:else if name === 'swap'}
+    <!-- Two arrows crossing: the compare view's sides trading places. -->
+    <polyline points="16 3 20 7 16 11" />
+    <path d="M20 7H4" />
+    <polyline points="8 13 4 17 8 21" />
+    <path d="M4 17h16" />
+  {:else if name === 'compare'}
+    <!-- Two side-by-side panels: the compare view's glyph. -->
+    <rect x="3" y="4" width="7.5" height="16" rx="1.5" />
+    <rect x="13.5" y="4" width="7.5" height="16" rx="1.5" />
   {/if}
 </svg>

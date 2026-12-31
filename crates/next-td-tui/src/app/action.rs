@@ -150,6 +150,45 @@ pub enum AppAction {
     FmHostPickerNav(i8), // +1 = down, -1 = up
 
     // -----------------------------------------------------------------------
+    // File Manager compare actions
+    // -----------------------------------------------------------------------
+    /// Open the compare-target picker for the file under the cursor (y).
+    /// The cursor file is the compare's base (left); the target (right) is
+    /// picked in the popup.
+    FmOpenDiffTarget,
+    /// Confirm the highlighted option of the compare-target menu.
+    /// `0` = the other pane's same-named file, `1` = a typed path on the
+    /// other pane's side, `2` = a file on another host.
+    FmDiffTargetSelect(usize),
+    /// Confirm a typed compare-target path. `host_name` is the host when the
+    /// target is on another host; `None` means the path is local or on this
+    /// session's host, whichever pane the base did not come from.
+    FmDiffTargetPath {
+        host_name: Option<String>,
+        path: String,
+    },
+    /// Move the compare-target host picker's cursor. `+1` = down, `-1` = up.
+    FmDiffHostNav(i8),
+    /// Confirm the compare-target host at `idx`.
+    FmDiffHostSelect(usize),
+    /// Move the compare view's cursor. `+1` = down, `-1` = up.
+    FmDiffCursor(i8),
+    /// Toggle the apply decision of the block under the compare view's
+    /// cursor (Space).
+    FmDiffToggleBlock,
+    /// Apply every block (`true`) or reset every decision (`false`) (a/u).
+    FmDiffSetAll(bool),
+    /// Swap the compare's sides — re-compare (x). The apply direction
+    /// (left → right) is the only one there is, so the other way round is
+    /// this way round.
+    FmDiffSwap,
+    /// Write the merge of the applied blocks to the target file. A
+    /// destructive op: the confirm popup asked first (Enter).
+    FmDiffConfirmWrite,
+    /// Close the compare-target picker or the compare view (Esc).
+    FmDiffClose,
+
+    // -----------------------------------------------------------------------
     // Terminal multi-session actions
     // -----------------------------------------------------------------------
     /// Open the host-picker popup for creating a new terminal tab (Ctrl+T).

@@ -7,6 +7,9 @@ import type {
   ApiAssetBatchDto,
   ApiCommandBatchDto,
   ApiPingDto,
+  DiffEndpointDto,
+  DiffResultDto,
+  DiffTextDto,
   FileEntryDto,
   HostDto,
   HostInputDto,
@@ -230,6 +233,37 @@ export async function previewLocalFile(path: string): Promise<string> {
   const res = await commands.previewLocalFile(path);
   if (res.status === 'error') throw new Error(res.error.message);
   return res.data;
+}
+
+/** Compare two files — `left` the base, `right` the target — and return the
+ *  whole outcome in one piece: what kind of difference, each side's facts,
+ *  and for a text compare the line arrays and blocks the side-by-side view
+ *  renders. A read, not a queue op: nothing travels as an event. */
+export async function diffOpen(
+  left: DiffEndpointDto,
+  right: DiffEndpointDto
+): Promise<DiffResultDto> {
+  const res = await commands.diffOpen(left, right);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Build a merge's whole-file content from a text compare: every block whose
+ *  decision is `true` spliced in left → right, the rest kept. The caller
+ *  writes it to whichever side the target is. */
+export async function diffApply(
+  diff: DiffTextDto,
+  decisions: boolean[]
+): Promise<string> {
+  // A pure computation that cannot fail: the command returns the content
+  // directly, not the ok/error envelope.
+  return commands.diffApply(diff, decisions);
+}
+
+/** Write a compare merge's content to a local file, whole. */
+export async function writeLocalFile(path: string, content: string): Promise<void> {
+  const res = await commands.writeLocalFile(path, content);
+  if (res.status === 'error') throw new Error(res.error.message);
 }
 
 /** Start auto SSH-key setup for a host; progress + the outcome arrive as `key-setup-*`

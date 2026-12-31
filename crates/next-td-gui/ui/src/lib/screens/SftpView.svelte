@@ -11,10 +11,12 @@
   import { Button, Icon } from '$lib/theme';
   import Modal from '$lib/components/Modal.svelte';
   import FileViewer from '$lib/components/FileViewer.svelte';
+  import DiffDialog from '$lib/components/DiffDialog.svelte';
+  import DiffViewer from '$lib/components/DiffViewer.svelte';
   import RelayDialog from '$lib/components/RelayDialog.svelte';
   import Select from '$lib/components/Select.svelte';
   import SftpPane from './SftpPane.svelte';
-  import type { FileEntryDto } from '$lib/bindings';
+  import type { DiffResultDto, FileEntryDto } from '$lib/bindings';
   import { sessions, type Session } from '$lib/stores/sessions';
   import {
     sftp,
@@ -48,10 +50,13 @@
     sftpWrite,
     sftpCancel,
     sftpSearch,
+    diffOpen,
     listLocalDir,
     listLocalRoots,
-    previewLocalFile
+    previewLocalFile,
+    writeLocalFile
   } from '$lib/ipc/commands';
+  import { endpointDto, type DiffEndpoint } from '$lib/stores/diff';
 
   let { session, active }: { session: Session; active: boolean } = $props();
 
@@ -101,6 +106,7 @@
   // Folders transfer whole, so the Upload/Download buttons take them like files.
   const localMarked = $derived(view ? markedEntries(view.local) : []);
   const remoteMarked = $derived(view ? markedEntries(view.remote) : []);
+  const singleLocalMark = $derived(localMarked.length === 1 ? localMarked[0] : undefined);
   const singleRemoteMark = $derived(remoteMarked.length === 1 ? remoteMarked[0] : undefined);
 
   function errMsg(err: unknown): string {
@@ -295,6 +301,86 @@
       ],
       true
     );
+  }
+
+  // --- File compare ----------------------------------------------------------------
+  // The marked file that starts a compare (its side and entry), and the
+  // compare the viewer shows: the outcome plus both resolved sides — kept
+  // here so a swap can re-run it and the write-back knows where the target
+  // lives.
+  let diffDialog = $state<{ side: PaneSide; entry: FileEntryDto } | null>(null);
+
+  interface DiffStage {
+    result: DiffResultDto;
+    left: DiffEndpoint;
+    right: DiffEndpoint;
+  }
+  let diffStage = $state<DiffStage | null>(null);
+  let diffBusy = $state(false);
+
+  function openDiff(side: PaneSide): void {
+    const entry = side === 'local' ? singleLocalMark : singleRemoteMark;
+    if (!entry) return;
+    diffDialog = { side, entry };
+  }
+
+  // A compare in flight keeps the viewer on its old outcome until the new one
+  // lands (a swap); `diffBusy` stands its controls down meanwhile.
+  async function runDiff(left: DiffEndpoint, right: DiffEndpoint): Promise<void> {
+    diffBusy = true;
+    try {
+      const result = await diffOpen(endpointDto(left), endpointDto(right));
+      diffStage = { result, left, right };
+    } catch (err) {
+      lastError.set(errMsg(err));
+    } finally {
+      diffBusy = false;
+    }
+  }
+
+  /** The dialog's compare landed: hand its outcome and sides to the viewer. */
+  function onDiffCompare(result: DiffResultDto, left: DiffEndpoint, right: DiffEndpoint): void {
+    diffDialog = null;
+    diffStage = { result, left, right };
+  }
+
+  /** Exchange the sides and re-compare — the apply direction (left → right)
+   *  is the only one there is, so the other way round is this way round. */
+  function swapDiff(): void {
+    const stage = diffStage;
+    if (!stage || diffBusy) return;
+    void runDiff(stage.right, stage.left);
+  }
+
+  // The compare's write-back. The target side's file gets the merge, by its
+  // own write path: a remote one through the owning session's op queue (the
+  // same as the viewer's save — progress, cancellation, the pane re-listed),
+  // a local one directly.
+  async function saveDiff(target: DiffEndpoint, merged: string): Promise<void> {
+    if (target.place === 'local') {
+      await writeLocalFile(target.path, merged);
+      // The pane's listing shows the new size and mtime.
+      if (view) void refreshLocal(view.local.path);
+    } else {
+      const id = target.sessionId ?? backendId;
+      if (id == null) throw new Error('no file session');
+      sftp.pushOp(id, { kind: 'write', name: baseName(target.path), refresh: 'remote' });
+      void sftpWrite(id, target.path, merged).catch(onDispatchError(id));
+    }
+  }
+
+  function closeDiff(): void {
+    const stage = diffStage;
+    diffStage = null;
+    // The hidden sessions the compare opened for its other-host sides belong
+    // to it; the tab's own session stays.
+    const self = backendId;
+    for (const side of [stage?.left, stage?.right]) {
+      if (side?.place === 'otherHost' && side.sessionId != null && side.sessionId !== self) {
+        sftp.remove(side.sessionId);
+        void sftpClose(side.sessionId).catch(() => {});
+      }
+    }
   }
 
   // If a mutating invoke itself rejects (it never does for a normal enqueue, but an IPC
@@ -705,6 +791,18 @@
             <Icon name="upload" size={13} />
             {$t('sftp.upload')}
           </button>
+          <!-- Compares the marked file with another one — local, this host,
+               or another host — block by block, applied left → right. -->
+          <button
+            type="button"
+            class={toolBtn}
+            title={$t('sftp.diff.compareTitle')}
+            disabled={!singleLocalMark}
+            onclick={() => openDiff('local')}
+          >
+            <Icon name="compare" size={13} />
+            {$t('sftp.diff.compare')}
+          </button>
           <button
             type="button"
             class={toolBtn}
@@ -744,6 +842,18 @@
           >
             <Icon name="download" size={13} />
             {$t('sftp.download')}
+          </button>
+          <!-- Compares the marked file with another one — the same-named
+               local file by default, or any file on any host. -->
+          <button
+            type="button"
+            class={toolBtn}
+            title={$t('sftp.diff.compareTitle')}
+            disabled={!singleRemoteMark}
+            onclick={() => openDiff('remote')}
+          >
+            <Icon name="compare" size={13} />
+            {$t('sftp.diff.compare')}
           </button>
           <!-- Relays the marked entries to another host, streaming through the
                app — no local landing. -->
@@ -864,6 +974,30 @@
         entry={viewer}
         onSave={saveFile}
         onClose={() => (viewer = null)}
+      />
+    {/if}
+
+    {#if diffDialog && backendId != null && view}
+      <DiffDialog
+        sourceId={backendId}
+        hostName={session.hostName}
+        source={diffDialog}
+        localPath={view.local.path}
+        remotePath={view.remote.path}
+        onCompare={onDiffCompare}
+        onClose={() => (diffDialog = null)}
+      />
+    {/if}
+
+    {#if diffStage}
+      <DiffViewer
+        result={diffStage.result}
+        left={diffStage.left}
+        right={diffStage.right}
+        busy={diffBusy}
+        onSwap={swapDiff}
+        onSave={saveDiff}
+        onClose={closeDiff}
       />
     {/if}
   {/if}

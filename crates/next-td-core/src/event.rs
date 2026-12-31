@@ -159,7 +159,18 @@ pub enum CoreEvent {
     /// A viewer page read failed. The preview path swallows its errors; the
     /// viewer must not.
     FileRangeFailed { path: String, reason: String },
-    /// A mutating SFTP operation (delete, mkdir, rename, upload, download) finished.
+    /// A file compare finished: the outcome, and the sides it ran on so the
+    /// caller can write the right side back or swap them for a re-run. Sent
+    /// by the TUI's `SftpCommand::DiffCompare`; the GUI compares through the
+    /// direct `compare_sides` call instead and never sees this.
+    DiffReady {
+        outcome: Box<crate::diff::DiffOutcome>,
+        sides: Box<crate::diff::DiffSides>,
+    },
+    /// A file compare failed — a side could not be read, or the second host's
+    /// login did not go through.
+    DiffFailed { reason: String },
+    /// Mutating SFTP operation (delete, mkdir, rename, upload, download) finished.
     SftpOpDone { result: Result<(), String> },
 
     // -----------------------------------------------------------------------

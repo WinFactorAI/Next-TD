@@ -22,6 +22,10 @@ thiserror = "2"
 tracing = "0.1"
 dirs = "5"
 chrono = "0.4"
+# File-compare engine — a correct Myers/LCS line diff is far past the ~10 lines
+# of Rust that would favour hand-rolling it. `similar` is the Rust standard,
+# dependency-free, and gives the line diff the compare views are built on.
+similar = "2"
 
 [profile.release]
 opt-level = 3

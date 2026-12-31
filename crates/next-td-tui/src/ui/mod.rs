@@ -9,6 +9,7 @@ use crate::app::{AppState, Screen, SnippetPopup, ViewState};
 pub mod card;
 pub mod dashboard;
 pub mod detail_view;
+pub mod diff_view;
 pub mod file_manager;
 pub mod host_list;
 pub mod popup;

@@ -29,6 +29,10 @@
   --status-warn: #b7791f;
   --status-crit: #c0392b;
   --status-off: #6e7681;
+  /* Compare-view row tints: the same two server-state hues, quieted to
+     backgrounds. A diff row must read as a row, not an alarm. */
+  --diff-add-bg: #e2f0e8;
+  --diff-del-bg: #f7e5e1;
   --shadow-soft: 0 10px 30px -12px rgba(33, 33, 33, 0.18);
 }
 
@@ -52,6 +56,9 @@
   --status-warn: #e8c15a;
   --status-crit: #f07777;
   --status-off: #7c8595;
+  /* Compare-view row tints — the light values' quiet counterparts. */
+  --diff-add-bg: rgba(95, 208, 138, 0.14);
+  --diff-del-bg: rgba(240, 119, 119, 0.14);
   --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.5);
 }
 

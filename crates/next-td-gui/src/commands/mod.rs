@@ -5,6 +5,7 @@ pub mod apisync;
 pub mod auth;
 pub mod autostart;
 pub mod clipboard;
+pub mod diff;
 pub mod hosts;
 pub mod keysetup;
 pub mod sftp;

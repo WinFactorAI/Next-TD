@@ -27,7 +27,9 @@ export default {
       'status-ok': 'var(--status-ok)',
       'status-warn': 'var(--status-warn)',
       'status-crit': 'var(--status-crit)',
-      'status-off': 'var(--status-off)'
+      'status-off': 'var(--status-off)',
+      'diff-add': 'var(--diff-add-bg)',
+      'diff-del': 'var(--diff-del-bg)'
     },
     extend: {
       fontFamily: {
