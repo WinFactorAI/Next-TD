@@ -91,7 +91,7 @@ async function boot(page: Page): Promise<void> {
               return Promise.resolve(cbid);
             }
             case 'plugin:app|version':
-              return Promise.resolve('1.1.5');
+              return Promise.resolve('1.0.0');
             case 'load_update_config':
               return Promise.resolve({ checkOnStartup: true, skipVersion: '' });
             default:
