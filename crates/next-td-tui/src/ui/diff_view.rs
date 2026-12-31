@@ -829,11 +829,12 @@ mod tests {
     #[test]
     fn a_metadata_compare_shows_facts_and_verdict() {
         let mut dv = text_view_state();
-        dv.outcome = Box::new(DiffOutcome {
+        let (left, right) = (dv.outcome.left.clone(), dv.outcome.right.clone());
+        *dv.outcome = DiffOutcome {
             kind: DiffKind::Same,
-            left: dv.outcome.left.clone(),
-            right: dv.outcome.right.clone(),
-        });
+            left,
+            right,
+        };
         dv.rows.clear();
         let buf = draw(&dv);
         let text: String = buf

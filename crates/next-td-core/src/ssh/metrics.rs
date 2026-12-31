@@ -241,11 +241,10 @@ pub fn parse_ram_free(output: &str) -> Option<RamUsage> {
     let used = if let Some(available_str) = fields.get(6) {
         let available: f64 = available_str.parse().ok()?;
         total - available
-    } else if let Some(free_str) = fields.get(3) {
+    } else {
+        let free_str = fields.get(3)?;
         let free: f64 = free_str.parse().ok()?;
         total - free
-    } else {
-        return None;
     };
     let used = used.clamp(0.0, total);
     Some(RamUsage {

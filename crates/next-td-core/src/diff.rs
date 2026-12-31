@@ -699,9 +699,7 @@ mod tests {
 
     #[test]
     fn past_the_line_cap_is_too_large_not_a_diff_of_giant_lines() {
-        let text: String = std::iter::repeat("line\n")
-            .take(DIFF_MAX_LINES + 1)
-            .collect();
+        let text: String = "line\n".repeat(DIFF_MAX_LINES + 1);
         let left = WholeRead::from_bytes(text.into_bytes());
         let right = WholeRead::from_bytes(Vec::new());
         assert_eq!(compute("/l", &left, "/r", &right).kind, DiffKind::TooLarge);
