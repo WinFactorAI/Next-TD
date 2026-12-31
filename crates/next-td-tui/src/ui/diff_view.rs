@@ -17,7 +17,7 @@ use ratatui::{
 use crate::app::{DiffTargetStage, DiffTargetState, DiffViewState, FmPanel, ViewState};
 use crate::ui::file_manager::{fit_name, format_mtime, format_size, render_fm_text_input};
 use crate::ui::theme::Theme;
-use next_td_core::diff::{DiffKind, DiffOutcome, TextDiff};
+use next_td_core::diff::{BlockDecision, DiffKind, DiffOutcome, TextDiff};
 use next_td_core::ssh::client::Host;
 
 // ---------------------------------------------------------------------------
@@ -227,17 +227,21 @@ const GUTTER_WIDTH: u16 = 4;
 
 /// Renders the side-by-side compare view. A text compare draws its aligned
 /// rows — changed lines red on the left (deleted) half and green on the
-/// right (kept) half, a block whose decision is set drawn in the accent
-/// colour with a ✓ in the gutter, the cursor row on the selection
-/// background — anything else (identical, binary, past the cap) draws the
-/// two sides' facts and a verdict instead.
+/// right (kept) half, a block with a decision drawn in the accent colour
+/// with a direction arrow in the gutter (→ to the right, ← to the left),
+/// the cursor row on the selection background — anything else (identical,
+/// binary, past the cap) draws the two sides' facts and a verdict instead.
 pub fn render_fm_diff_view(frame: &mut Frame, area: Rect, dv: &DiffViewState, theme: &Theme) {
     let popup_area = crate::ui::popup::centred_rect(92, 88, area);
     frame.render_widget(Clear, popup_area);
 
     let title = match &dv.outcome.kind {
         DiffKind::Text(_) => {
-            let applied = dv.decisions.iter().filter(|&&apply| apply).count();
+            let applied = dv
+                .decisions
+                .iter()
+                .filter(|&&d| d != BlockDecision::Keep)
+                .count();
             format!(" Compare · {applied}/{} applied ", dv.decisions.len())
         }
         _ => " Compare ".to_string(),
@@ -273,7 +277,7 @@ pub fn render_fm_diff_view(frame: &mut Frame, area: Rect, dv: &DiffViewState, th
                 Paragraph::new(hint_line(
                     &[
                         ("j/k", "move"),
-                        ("Space", "toggle"),
+                        ("Space", "cycle"),
                         ("A", "apply all"),
                         ("U", "reset"),
                         ("x", "swap"),
@@ -374,19 +378,21 @@ fn render_text_rows(
 
     let cursor_style = Style::default().bg(theme.selected_bg);
     let gutter_style = Style::default().fg(theme.text_muted);
-    let check_style = Style::default()
+    let arrow_style = Style::default()
         .fg(theme.text_success)
         .add_modifier(Modifier::BOLD);
 
     let mut left_items = Vec::new();
     let mut right_items = Vec::new();
-    // The block the previous visible row belonged to: a ✓ marks the block's
-    // first visible row, so exactly one lands per block on screen.
+    // The block the previous visible row belonged to: an arrow marks the
+    // block's first visible row, so exactly one lands per block on screen.
     let mut window_block: Option<u32> = None;
     for (idx, row) in dv.rows.iter().enumerate().skip(scroll).take(vis) {
-        let applied = row
+        let decision = row
             .block
-            .is_some_and(|b| dv.decisions.get(b as usize) == Some(&true));
+            .and_then(|b| dv.decisions.get(b as usize))
+            .copied();
+        let applied = decision.is_some_and(|d| d != BlockDecision::Keep);
         let block_head = applied && row.block != window_block;
         window_block = row.block;
         let row_style = if idx == dv.cursor {
@@ -409,9 +415,16 @@ fn render_text_rows(
             theme.text_secondary
         };
 
-        // Left half: the marker slot, the line number, the line.
+        // Left half: the marker slot, the line number, the line. The arrow
+        // points where the block's lines travel: → splices the left lines
+        // over the right side, ← takes the right lines in here.
         let (marker, marker_style) = if block_head {
-            ("✓", check_style)
+            let arrow = if decision == Some(BlockDecision::ToLeft) {
+                "←"
+            } else {
+                "→"
+            };
+            (arrow, arrow_style)
         } else {
             (" ", gutter_style)
         };
@@ -431,8 +444,8 @@ fn render_text_rows(
         }
         left_items.push(ListItem::new(Line::from(left_spans)).style(row_style));
 
-        // Right half: the same, minus the marker slot's check — applying is
-        // marked once, on the left, the direction the merge goes.
+        // Right half: the same, minus the marker slot's arrow — a decision is
+        // marked once, on the left, where its arrow sits.
         let number = row
             .right
             .map(|i| format!("{:>3}", i + 1))
@@ -456,7 +469,7 @@ fn render_text_rows(
 
 /// The write-back confirm overlay: a small popup over the compare view.
 fn render_confirm(frame: &mut Frame, area: Rect, dv: &DiffViewState, theme: &Theme) {
-    let popup_area = crate::ui::popup::centred_rect(46, 6, area);
+    let popup_area = crate::ui::popup::centred_rect(46, 7, area);
     frame.render_widget(Clear, popup_area);
 
     let block = Block::default()
@@ -478,21 +491,22 @@ fn render_confirm(frame: &mut Frame, area: Rect, dv: &DiffViewState, theme: &The
         .constraints([Constraint::Min(0), Constraint::Length(1)])
         .split(inner);
 
+    // Both sides are named: either of them (or both) may be the one written,
+    // depending on where the decisions point.
+    let width = inner.width.saturating_sub(4) as usize;
     let body = vec![
         Line::from(Span::styled(
-            "  Write the merged right side?",
+            "  Write the merge?",
             Style::default()
                 .fg(theme.text_primary)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            format!(
-                "  {}",
-                fit_name(
-                    &dv.outcome.right.path,
-                    inner.width.saturating_sub(4) as usize
-                )
-            ),
+            format!("  {}", fit_name(&dv.outcome.left.path, width)),
+            Style::default().fg(theme.text_secondary),
+        )),
+        Line::from(Span::styled(
+            format!("  {}", fit_name(&dv.outcome.right.path, width)),
             Style::default().fg(theme.text_secondary),
         )),
     ];
@@ -639,7 +653,7 @@ mod tests {
                 },
             }),
             rows,
-            decisions: vec![false],
+            decisions: vec![BlockDecision::Keep],
             cursor: 1,
             scroll: Cell::new(0),
             sides: Box::new(DiffSides {
@@ -729,23 +743,47 @@ mod tests {
     }
 
     #[test]
-    fn an_applied_block_shows_the_check_in_the_accent() {
+    fn an_applied_block_shows_its_arrow_in_the_accent() {
         let mut dv = text_view_state();
-        dv.decisions[0] = true;
+        dv.decisions[0] = BlockDecision::ToRight;
         let buf = draw(&dv);
         let popup = crate::ui::popup::centred_rect(92, 88, Rect::new(0, 0, 120, 40));
         let (rows_area, left, right) = geometry(Rect::new(0, 0, 120, 40));
         let y = rows_area.y + 1;
 
-        // The ✓ sits in the left gutter of the block's first row, and the
-        // applied rows on both halves take the accent colour.
-        assert_eq!(buf[(left.x, y)].symbol(), "✓");
+        // The → sits in the left gutter of the block's first row — the block
+        // travels to the right — and the applied rows on both halves take
+        // the accent colour.
+        assert_eq!(buf[(left.x, y)].symbol(), "→");
         assert_eq!(buf[(left.x + GUTTER_WIDTH, y)].fg, Color::Cyan);
         assert_eq!(buf[(right.x + GUTTER_WIDTH, y)].fg, Color::Cyan);
         // The unchanged rows outside the block stay plain.
         assert_eq!(buf[(left.x + GUTTER_WIDTH, y - 1)].fg, Color::Gray);
 
         // The title counts what is applied.
+        let title: String = (popup.x..popup.x + popup.width)
+            .map(|x| buf[(x, popup.y)].symbol())
+            .collect();
+        assert!(title.contains("1/1 applied"), "{title}");
+    }
+
+    #[test]
+    fn a_to_left_block_shows_the_reverse_arrow() {
+        let mut dv = text_view_state();
+        dv.decisions[0] = BlockDecision::ToLeft;
+        let buf = draw(&dv);
+        let (rows_area, left, right) = geometry(Rect::new(0, 0, 120, 40));
+        let y = rows_area.y + 1;
+
+        // The arrow points the other way — the right side's line takes the
+        // left half over — and the block's rows are accent-marked as applied
+        // all the same.
+        assert_eq!(buf[(left.x, y)].symbol(), "←");
+        assert_eq!(buf[(left.x + GUTTER_WIDTH, y)].fg, Color::Cyan);
+        assert_eq!(buf[(right.x + GUTTER_WIDTH, y)].fg, Color::Cyan);
+
+        // The title counts it like any applied block.
+        let popup = crate::ui::popup::centred_rect(92, 88, Rect::new(0, 0, 120, 40));
         let title: String = (popup.x..popup.x + popup.width)
             .map(|x| buf[(x, popup.y)].symbol())
             .collect();
@@ -780,7 +818,9 @@ mod tests {
             .map(ratatui::buffer::Cell::symbol)
             .collect();
         assert!(text.contains(" Write "), "{text}");
-        assert!(text.contains("Write the merged right side?"), "{text}");
+        // Both sides are named — either may be the one written.
+        assert!(text.contains("Write the merge?"), "{text}");
+        assert!(text.contains("/l/app.conf"), "{text}");
         assert!(text.contains("/srv/app.conf"), "{text}");
         assert!(text.contains(":write"), "{text}");
         assert!(text.contains(":cancel"), "{text}");

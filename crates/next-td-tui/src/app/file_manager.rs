@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 
 use super::*;
-use next_td_core::diff::{self, AlignedRow, DiffKind, DiffOutcome, DiffSideSpec, DiffSides};
+use next_td_core::diff::{
+    self, AlignedRow, BlockDecision, DiffKind, DiffOutcome, DiffSideSpec, DiffSides,
+};
 use next_td_core::ssh::identity;
 use next_td_core::ssh::password::Prompter;
 use next_td_core::ssh::sftp::{self, FileEntry, SftpCommand, SftpManager};
@@ -191,36 +193,38 @@ pub struct DiffTargetState {
     pub stage: DiffTargetStage,
 }
 
-/// The compare view's state: the outcome, the per-block decisions — `true`
-/// splices that block's **left** lines over its **right** ones — the cursor
-/// over the aligned rows, and the sides it ran on, for the write-back and
-/// the swap.
+/// The compare view's state: the outcome, the per-block decisions — keep,
+/// splice that block's **left** lines over its **right** ones, or the
+/// reverse — the cursor over the aligned rows, and the sides it ran on, for
+/// the write-back and the swap.
 #[derive(Debug)]
 pub struct DiffViewState {
     /// What the compare found, plus each side's facts.
     pub outcome: Box<DiffOutcome>,
     /// The side-by-side rows, in file order.
     pub rows: Vec<AlignedRow>,
-    /// One decision per block; `false` (the default) keeps the right side.
-    pub decisions: Vec<bool>,
+    /// One decision per block; [`BlockDecision::Keep`] (the default) leaves
+    /// both sides as the diff shows them.
+    pub decisions: Vec<BlockDecision>,
     /// The highlighted row.
     pub cursor: usize,
     /// First visible row; a [`std::cell::Cell`] so the render can persist the
     /// computed scroll through a shared reference, the panels' own scroll.
     pub scroll: std::cell::Cell<usize>,
-    /// The sides the compare ran on — the write-back goes to the right one,
-    /// and a swap re-runs through them the other way round.
+    /// The sides the compare ran on — a decision toward either side writes
+    /// that side, and a swap re-runs through them the other way round.
     pub sides: Box<DiffSides>,
     /// The write-back confirm overlay is up.
     pub confirming: bool,
 }
 
 impl DiffViewState {
-    /// Fresh decisions for a compare's blocks: every block kept, none
-    /// applied. (On the outcome's text; a metadata-only compare has none.)
-    pub fn fresh_decisions(outcome: &DiffOutcome) -> Vec<bool> {
+    /// Fresh decisions for a compare's blocks: every block kept, nothing
+    /// applied either way. (On the outcome's text; a metadata-only compare
+    /// has none.)
+    pub fn fresh_decisions(outcome: &DiffOutcome) -> Vec<BlockDecision> {
         match &outcome.kind {
-            DiffKind::Text(diff) => vec![false; diff.blocks.len()],
+            DiffKind::Text(diff) => vec![BlockDecision::Keep; diff.blocks.len()],
             _ => Vec::new(),
         }
     }
@@ -242,6 +246,11 @@ pub struct FileManagerView {
     /// A file compare in flight (its picker or view shows nothing yet); the
     /// verdict arrives as `DiffReady`/`DiffFailed`. Cleared on any outcome.
     pub diff_comparing: bool,
+    /// The sides of a compare whose write-back has been dispatched and that
+    /// want a re-compare once the op queue drains — the view stays open on
+    /// its old outcome until the fresh one replaces it. Set by the write,
+    /// taken by the drain (`SftpOpDone`).
+    pub diff_refresh_sides: Option<Box<DiffSides>>,
     /// Copy clipboard.
     pub clipboard: Option<FmClipboard>,
     /// Active popup, if any.
@@ -611,7 +620,7 @@ impl App {
     /// for it — but the queue must be idle, so the compare's own reads, and
     /// its second-host login when there is one, never interleave with a
     /// queued op. Returns whether it went.
-    fn fm_diff_send(&mut self, left: DiffSideSpec, right: DiffSideSpec) -> bool {
+    pub(crate) fn fm_diff_send(&mut self, left: DiffSideSpec, right: DiffSideSpec) -> bool {
         if self.sftp_busy() {
             return false;
         }
@@ -645,17 +654,25 @@ impl App {
         self.fm_diff_send(left, right);
     }
 
-    /// A write-back's shared prelude: the queue must be idle, a session
-    /// must be open, and the progress popup covers the write from its
-    /// dispatch to its done. Returns the transfer id to write under.
-    fn fm_diff_write_transfer_id(&mut self, filename: &str) -> Option<TransferId> {
+    /// A write-back's shared prelude: the queue must be idle, and a session
+    /// must be open when any side of the merge travels the queue (a purely
+    /// local pair writes straight to disk without one).
+    fn fm_diff_write_ready(&mut self, any_remote: bool) -> bool {
         if self.sftp_busy() {
-            return None;
+            return false;
         }
-        if self.sftp_manager.is_none() {
+        if any_remote && self.sftp_manager.is_none() {
             self.view.status_message = Some("Not connected to a host.".to_string());
-            return None;
+            return false;
         }
+        true
+    }
+
+    /// Covers one queued remote write from its dispatch to its done: the
+    /// transfer id to write under, the progress popup over the view, the
+    /// active transfer set. Two queued writes show the last one's name, and
+    /// only its byte progress — a known edge, the write itself is not lost.
+    fn fm_diff_write_transfer_id(&mut self, filename: &str) -> TransferId {
         let transfer_id = self.next_transfer_id;
         self.next_transfer_id += 1;
         self.view.file_manager.active_transfer = Some(transfer_id);
@@ -665,78 +682,151 @@ impl App {
             done: 0,
             total: 0,
         });
-        Some(transfer_id)
+        transfer_id
     }
 
-    /// Writes the merge of the applied blocks to the target side (the right
-    /// one). A local write runs inline and refreshes the local listing; a
-    /// remote one goes through the op queue — this host's session as a
+    /// Writes the merge of the applied blocks back: a block decided **to the
+    /// right** splices its left lines over the right side, **to the left**
+    /// the reverse — one confirm writes every side that has an applied
+    /// block, each by its own path (a local side inline with a listing
+    /// refresh; a remote one through the op queue, this host's session as a
     /// whole-file write, another host's as a login of its own inside the
-    /// write — so the progress popup and the queue's discipline cover both.
+    /// write). The view stays open: once a queued write has drained, the
+    /// compare re-runs on the same sides and the fresh outcome replaces the
+    /// old one in place.
     pub(crate) async fn fm_diff_write(&mut self) {
-        let (merged, target) = {
+        let (merge, sides) = {
             let Some(FileManagerPopup::DiffView(dv)) = &self.view.file_manager.popup else {
                 return;
             };
             let DiffKind::Text(diff) = &dv.outcome.kind else {
                 return;
             };
-            if !dv.decisions.iter().any(|&apply| apply) {
+            if !dv.decisions.iter().any(|&d| d != BlockDecision::Keep) {
                 // Nothing decided: nothing to write.
                 return;
             }
-            let merged = diff::apply_blocks(diff, &dv.decisions);
-            (merged, dv.sides.right.clone())
+            let merge = diff::apply_blocks(diff, &dv.decisions);
+            (merge, dv.sides.as_ref().clone())
         };
-        match target {
-            DiffSideSpec::Local { path } => {
-                let cwd = self.view.file_manager.local.cwd.clone();
-                let tx = self.core_tx.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = diff::write_local_file(&path, &merged).await {
-                        let _ = tx.send(CoreEvent::Error(format!("{e:#}"))).await;
-                        return;
-                    }
-                    // The local panel's listing shows the new size and mtime.
-                    match sftp::list_local_dir(&cwd).await {
-                        Ok(entries) => {
-                            let _ = tx
-                                .send(CoreEvent::LocalDirListed { path: cwd, entries })
-                                .await;
-                        }
-                        Err(e) => tracing::warn!("Local refresh failed: {e}"),
-                    }
-                });
-                self.view.file_manager.popup = None;
-                self.view.status_message = Some("Wrote the merge.".to_string());
+        // The queue must be idle for the writes and the refresh that follows
+        // them; a remote half additionally needs the session to travel on.
+        let any_remote = [
+            (&sides.left, merge.left.as_ref()),
+            (&sides.right, merge.right.as_ref()),
+        ]
+        .into_iter()
+        .any(|(spec, content)| {
+            content.is_some()
+                && matches!(
+                    spec,
+                    DiffSideSpec::Remote { .. } | DiffSideSpec::RemoteHost { .. }
+                )
+        });
+        if !self.fm_diff_write_ready(any_remote) {
+            return;
+        }
+        // The answer is being carried out; the view itself stays up until
+        // the re-compare replaces it.
+        if let Some(FileManagerPopup::DiffView(dv)) = &mut self.view.file_manager.popup {
+            dv.confirming = false;
+        }
+
+        // The local halves go first, inline: while they run, nothing sits in
+        // the op queue, so a queued remote write cannot drain ahead of them
+        // and start the refresh compare against a half-written pair.
+        let mut wrote_local = false;
+        for (spec, content) in [
+            (&sides.left, merge.left.as_ref()),
+            (&sides.right, merge.right.as_ref()),
+        ] {
+            let Some(content) = content else {
+                continue;
+            };
+            let DiffSideSpec::Local { path } = spec else {
+                continue;
+            };
+            if let Err(e) = diff::write_local_file(path, content).await {
+                let _ = self.core_tx.send(CoreEvent::Error(format!("{e:#}"))).await;
+                continue;
             }
-            DiffSideSpec::Remote { path } => {
-                // This session's host — the editor's whole-file write, with
-                // the queue's progress and discipline.
-                let Some(transfer_id) = self.fm_diff_write_transfer_id(&filename_of(&path)) else {
-                    return;
-                };
-                self.sftp_queue.push_back(SftpCommand::WriteWhole {
-                    remote: path,
-                    content: merged,
-                    transfer_id,
-                });
-                self.send_next_op();
-            }
-            DiffSideSpec::RemoteHost { host, path } => {
-                let Some(transfer_id) = self.fm_diff_write_transfer_id(&filename_of(&path)) else {
-                    return;
-                };
-                self.sftp_queue.push_back(SftpCommand::DiffWriteRemote {
-                    host,
-                    path,
-                    content: merged,
-                    transfer_id,
-                    prompt_tx: self.core_tx.clone(),
-                });
-                self.send_next_op();
+            wrote_local = true;
+            // The local panel's listing shows the new size and mtime.
+            let cwd = self.view.file_manager.local.cwd.clone();
+            match sftp::list_local_dir(&cwd).await {
+                Ok(entries) => {
+                    let _ = self
+                        .core_tx
+                        .send(CoreEvent::LocalDirListed { path: cwd, entries })
+                        .await;
+                }
+                Err(e) => tracing::warn!("Local refresh failed: {e}"),
             }
         }
+
+        // The remote halves travel the op queue — this host's session as a
+        // whole-file write, another host's as a login of its own inside the
+        // write — so the progress popup and the queue's discipline cover
+        // them. All of them queue before the first send, so the readiness
+        // guard sees an idle queue for every side.
+        let mut queued_remote = 0usize;
+        for (spec, content) in [
+            (&sides.left, merge.left.as_ref()),
+            (&sides.right, merge.right.as_ref()),
+        ] {
+            let Some(content) = content else {
+                continue;
+            };
+            // Local sides were written inline above; only remote halves
+            // queue.
+            if matches!(spec, DiffSideSpec::Local { .. }) {
+                continue;
+            }
+            let transfer_id = self.fm_diff_write_transfer_id(&filename_of(spec.path()));
+            match spec {
+                DiffSideSpec::Local { .. } => unreachable!("filtered out above"),
+                DiffSideSpec::Remote { path } => {
+                    // This session's host — the editor's whole-file write.
+                    self.sftp_queue.push_back(SftpCommand::WriteWhole {
+                        remote: path.clone(),
+                        content: content.clone(),
+                        transfer_id,
+                    });
+                }
+                DiffSideSpec::RemoteHost { host, path } => {
+                    self.sftp_queue.push_back(SftpCommand::DiffWriteRemote {
+                        host: host.clone(),
+                        path: path.clone(),
+                        content: content.clone(),
+                        transfer_id,
+                        prompt_tx: self.core_tx.clone(),
+                    });
+                }
+            }
+            queued_remote += 1;
+        }
+
+        if wrote_local || queued_remote > 0 {
+            self.view.status_message = Some("Wrote the merge.".to_string());
+        }
+        if queued_remote == 0 {
+            // Nothing queued: the writes are done, the compare can re-run at
+            // once. Without a session there is nothing to compare through —
+            // the view stays on its (now stale) outcome, the status says the
+            // write landed.
+            if wrote_local {
+                let left = sides.left.clone();
+                let right = sides.right.clone();
+                if self.sftp_manager.is_some() {
+                    self.fm_diff_send(left, right);
+                }
+            }
+            return;
+        }
+        // A queued write reports done through the op queue; once it has
+        // drained, that drain starts the re-compare (see `SftpOpDone`).
+        self.send_next_op();
+        self.view.file_manager.diff_refresh_sides = Some(Box::new(sides));
     }
 
     /// Enters the directory under the cursor in the active panel.
@@ -1649,7 +1739,7 @@ mod tests {
                 },
             }),
             rows,
-            decisions: vec![false, false],
+            decisions: vec![BlockDecision::Keep, BlockDecision::Keep],
             cursor: 1,
             scroll: std::cell::Cell::new(0),
             sides: Box::new(DiffSides {
@@ -1664,7 +1754,7 @@ mod tests {
         }
     }
 
-    fn decisions(app: &App) -> Vec<bool> {
+    fn decisions(app: &App) -> Vec<BlockDecision> {
         match &app.view.file_manager.popup {
             Some(FileManagerPopup::DiffView(dv)) => dv.decisions.clone(),
             _ => panic!("no compare view open"),
@@ -1672,7 +1762,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn toggling_the_block_under_the_cursor_flips_its_decision() {
+    async fn toggling_the_block_under_the_cursor_cycles_its_decision() {
         let mut app = App::default();
         app.view.file_manager.popup = Some(FileManagerPopup::DiffView(diff_view_state()));
         // The equal row above the block decides nothing.
@@ -1682,31 +1772,49 @@ mod tests {
         app.process_action(Some(AppAction::FmDiffToggleBlock))
             .await
             .unwrap();
-        assert_eq!(decisions(&app), [false, false]);
-        // Back onto the first block's row: Space flips that block only.
+        assert_eq!(decisions(&app), [BlockDecision::Keep, BlockDecision::Keep]);
+        // Back onto the first block's row: Space cycles that block only,
+        // keep → to-right → to-left → keep.
         app.process_action(Some(AppAction::FmDiffCursor(1)))
             .await
             .unwrap();
         app.process_action(Some(AppAction::FmDiffToggleBlock))
             .await
             .unwrap();
-        assert_eq!(decisions(&app), [true, false]);
-        // Apply-all and reset set and clear every decision at once.
+        assert_eq!(
+            decisions(&app),
+            [BlockDecision::ToRight, BlockDecision::Keep]
+        );
+        app.process_action(Some(AppAction::FmDiffToggleBlock))
+            .await
+            .unwrap();
+        assert_eq!(
+            decisions(&app),
+            [BlockDecision::ToLeft, BlockDecision::Keep]
+        );
+        app.process_action(Some(AppAction::FmDiffToggleBlock))
+            .await
+            .unwrap();
+        assert_eq!(decisions(&app), [BlockDecision::Keep, BlockDecision::Keep]);
+        // Apply-all points every block to the right; reset keeps every one.
         app.process_action(Some(AppAction::FmDiffSetAll(true)))
             .await
             .unwrap();
-        assert_eq!(decisions(&app), [true, true]);
+        assert_eq!(
+            decisions(&app),
+            [BlockDecision::ToRight, BlockDecision::ToRight]
+        );
         app.process_action(Some(AppAction::FmDiffSetAll(false)))
             .await
             .unwrap();
-        assert_eq!(decisions(&app), [false, false]);
+        assert_eq!(decisions(&app), [BlockDecision::Keep, BlockDecision::Keep]);
     }
 
     #[tokio::test]
     async fn the_confirm_write_waits_for_the_queue_and_a_session() {
         let mut app = App::default();
         let mut dv = diff_view_state();
-        dv.decisions = vec![true, false];
+        dv.decisions = vec![BlockDecision::ToRight, BlockDecision::Keep];
         app.view.file_manager.popup = Some(FileManagerPopup::DiffView(dv));
         // A batch still running: the write waits, nothing is enqueued, the
         // view stays open behind the answer.
@@ -1742,7 +1850,7 @@ mod tests {
         std::fs::write(&path, "1\nX\n2\nY\n").expect("seed");
         let mut app = App::default();
         let mut dv = diff_view_state();
-        dv.decisions = vec![true, false];
+        dv.decisions = vec![BlockDecision::ToRight, BlockDecision::Keep];
         dv.sides = Box::new(DiffSides {
             left: DiffSideSpec::Remote {
                 path: "/srv/app.conf".to_string(),
@@ -1756,18 +1864,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(app.view.status_message.as_deref(), Some("Wrote the merge."));
-        assert!(app.view.file_manager.popup.is_none());
-        // The write runs in the background: wait for the merged content —
-        // the first block applied, the second kept.
-        let mut written = String::new();
-        for _ in 0..200 {
-            written = std::fs::read_to_string(&path).unwrap_or_default();
-            if written == "1\nA\n2\nY\n" {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        // The write is inline: the view stays open on its (now stale)
+        // outcome, and with no session there is no re-compare to run.
+        assert!(matches!(
+            app.view.file_manager.popup,
+            Some(FileManagerPopup::DiffView(_))
+        ));
+        assert!(!app.view.file_manager.diff_comparing);
+        assert!(app.view.file_manager.diff_refresh_sides.is_none());
+        // The first block applied, the second kept.
+        let written = std::fs::read_to_string(&path).expect("read written file");
         assert_eq!(written, "1\nA\n2\nY\n");
+    }
+
+    #[tokio::test]
+    async fn a_confirm_write_writes_both_sides_of_a_local_pair() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let left_path = tmp.path().join("left.conf");
+        let right_path = tmp.path().join("right.conf");
+        std::fs::write(&left_path, "1\nA\n2\nB\n").expect("seed left");
+        std::fs::write(&right_path, "1\nX\n2\nY\n").expect("seed right");
+        let mut app = App::default();
+        let mut dv = diff_view_state();
+        // Block 0 to the right, block 1 to the left: each side gets one
+        // block's other-side lines.
+        dv.decisions = vec![BlockDecision::ToRight, BlockDecision::ToLeft];
+        dv.sides = Box::new(DiffSides {
+            left: DiffSideSpec::Local {
+                path: left_path.to_string_lossy().into_owned(),
+            },
+            right: DiffSideSpec::Local {
+                path: right_path.to_string_lossy().into_owned(),
+            },
+        });
+        app.view.file_manager.popup = Some(FileManagerPopup::DiffView(dv));
+        app.process_action(Some(AppAction::FmDiffConfirmWrite))
+            .await
+            .unwrap();
+        assert_eq!(app.view.status_message.as_deref(), Some("Wrote the merge."));
+        // The view stays open, waiting for the re-compare it cannot run
+        // without a session.
+        assert!(matches!(
+            app.view.file_manager.popup,
+            Some(FileManagerPopup::DiffView(_))
+        ));
+        assert!(!app.view.file_manager.diff_comparing);
+        // Both files land at the merged content: the left took block 1's
+        // `Y` (to the left), the right took block 0's `A` (to the right).
+        let left = std::fs::read_to_string(&left_path).expect("read left");
+        let right = std::fs::read_to_string(&right_path).expect("read right");
+        assert_eq!(left, "1\nA\n2\nY\n");
+        assert_eq!(right, "1\nA\n2\nY\n");
+    }
+
+    #[tokio::test]
+    async fn a_drained_write_back_re_compared_or_closes_cleanly() {
+        // The intent a compare write-back leaves behind: the sides to
+        // re-compare once the queue drains, its progress popup covering the
+        // view.
+        let mut app = App::default();
+        app.view.file_manager.pending_ops = 1;
+        app.view.file_manager.diff_refresh_sides = Some(Box::new(DiffSides {
+            left: DiffSideSpec::Local {
+                path: "/l/app.conf".to_string(),
+            },
+            right: DiffSideSpec::Remote {
+                path: "/srv/app.conf".to_string(),
+            },
+        }));
+        app.view.file_manager.popup = Some(FileManagerPopup::TransferProgress {
+            transfer_id: 0,
+            filename: "app.conf".to_string(),
+            done: 0,
+            total: 0,
+        });
+        // Without a session the re-compare is refused: the intent is spent,
+        // the progress closes cleanly, nothing is enqueued.
+        done(&mut app, Ok(())).await;
+        assert!(app.view.file_manager.diff_refresh_sides.is_none());
+        assert!(!app.view.file_manager.diff_comparing);
+        assert!(app.view.file_manager.popup.is_none());
+        assert!(app.sftp_queue.is_empty());
     }
 
     #[tokio::test]
@@ -1810,7 +1987,7 @@ mod tests {
         assert_eq!(dv.rows.len(), 4);
         assert_eq!(
             dv.decisions,
-            [false, false],
+            [BlockDecision::Keep, BlockDecision::Keep],
             "fresh decisions, nothing applied"
         );
         assert_eq!(dv.cursor, 0);

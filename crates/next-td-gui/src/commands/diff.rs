@@ -1,16 +1,16 @@
 //! File-compare commands (tech-gui.md §4.2). `diff_open` reads both sides
 //! through the core's `compare_sides` and returns the whole outcome directly
 //! — a compare is a read, the caller wants its result at once, and nothing
-//! about it travels as an event. `diff_apply` builds the merge's content from
-//! what `diff_open` returned (pure); the write itself then goes through the
-//! existing paths — `sftp_write` for a remote target, `write_local_file` for
-//! a local one.
+//! about it travels as an event. `diff_apply` builds the merge from what
+//! `diff_open` returned (pure): each side with an applied block gets its new
+//! whole-file content; the writes then go through the existing paths —
+//! `sftp_write` for a remote side, `write_local_file` for a local one.
 
 use tauri::State;
 
-use next_td_core::diff::{self, FileSide, TextDiff};
+use next_td_core::diff::{self, BlockDecision, FileSide, TextDiff};
 
-use crate::dto::{DiffEndpointDto, DiffResultDto, DiffTextDto};
+use crate::dto::{BlockDecisionDto, DiffEndpointDto, DiffMergeDto, DiffResultDto, DiffTextDto};
 use crate::error::CommandError;
 use crate::state::GuiState;
 
@@ -37,15 +37,17 @@ pub async fn diff_open(
     Ok(DiffResultDto::from(&outcome))
 }
 
-/// Builds a merge's whole-file content from a text compare: every block
-/// whose decision is `true` spliced in **left → right**, the rest of the
-/// right side kept line for line. Pure, and direct — the caller then writes
-/// it to whichever side the target is.
+/// Builds a text compare's merge from the per-block decisions: every
+/// `toRight` block splices its **left** lines over its **right** ones, every
+/// `toLeft` block the reverse — and each side that has an applied block comes
+/// back with its new whole-file content, the other as `null`. Pure, and
+/// direct — the caller writes each present side wherever that side lives.
 #[tauri::command]
 #[specta::specta]
-pub fn diff_apply(diff: DiffTextDto, decisions: Vec<bool>) -> String {
+pub fn diff_apply(diff: DiffTextDto, decisions: Vec<BlockDecisionDto>) -> DiffMergeDto {
     let diff = TextDiff::from(diff);
-    diff::apply_blocks(&diff, &decisions)
+    let decisions: Vec<BlockDecision> = decisions.into_iter().map(BlockDecision::from).collect();
+    DiffMergeDto::from(diff::apply_blocks(&diff, &decisions))
 }
 
 /// Writes a compare merge's content to a local file (tech-gui.md §4.2),

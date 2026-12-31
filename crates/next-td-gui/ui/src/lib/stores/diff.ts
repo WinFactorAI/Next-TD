@@ -31,27 +31,45 @@ export function endpointDto(side: DiffEndpoint): DiffEndpointDto {
 }
 
 // ---------------------------------------------------------------------------
-// Decisions — which blocks' left lines are spliced into the right side
+// Decisions — per block: keep, splice left lines over right (toRight), or
+// the reverse (toLeft)
 // ---------------------------------------------------------------------------
 
-/** Fresh decisions: every block kept, none applied. */
-export function freshDecisions(blocks: number): boolean[] {
-  return new Array(blocks).fill(false);
+/** One block's decision, mirroring the core's `BlockDecision`: keep it as
+ *  the diff shows it, or apply it toward one side. */
+export type BlockDecision = 'keep' | 'toRight' | 'toLeft';
+
+/** Fresh decisions: every block kept, nothing applied either way. */
+export function freshDecisions(blocks: number): BlockDecision[] {
+  return new Array(blocks).fill('keep');
 }
 
-/** Toggle one block's decision. */
-export function toggleDecision(decisions: boolean[], block: number): boolean[] {
-  return decisions.map((on, i) => (i === block ? !on : on));
+/** Cycle one block's decision: keep → toRight → toLeft → keep. */
+export function cycleDecision(decisions: BlockDecision[], block: number): BlockDecision[] {
+  return decisions.map((d, i) => {
+    if (i !== block) return d;
+    return d === 'keep' ? 'toRight' : d === 'toRight' ? 'toLeft' : 'keep';
+  });
 }
 
-/** Every block applied (`true`) or every one kept (`false`). */
-export function allDecisions(blocks: number, apply: boolean): boolean[] {
-  return new Array(blocks).fill(apply);
+/** Every block set to `decision` — `toRight` for apply-all, `keep` for reset. */
+export function allDecisions(blocks: number, decision: BlockDecision): BlockDecision[] {
+  return new Array(blocks).fill(decision);
 }
 
-/** How many blocks are applied. */
-export function appliedCount(decisions: boolean[]): number {
-  return decisions.filter(Boolean).length;
+/** How many blocks are applied (toward either side). */
+export function appliedCount(decisions: BlockDecision[]): number {
+  return decisions.filter((d) => d !== 'keep').length;
+}
+
+/** How many blocks are applied to the right (the right side gets a write). */
+export function appliedRight(decisions: BlockDecision[]): number {
+  return decisions.filter((d) => d === 'toRight').length;
+}
+
+/** How many blocks are applied to the left (the left side gets a write). */
+export function appliedLeft(decisions: BlockDecision[]): number {
+  return decisions.filter((d) => d === 'toLeft').length;
 }
 
 // ---------------------------------------------------------------------------

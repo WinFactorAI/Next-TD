@@ -7,7 +7,9 @@ import type {
   ApiAssetBatchDto,
   ApiCommandBatchDto,
   ApiPingDto,
+  BlockDecisionDto,
   DiffEndpointDto,
+  DiffMergeDto,
   DiffResultDto,
   DiffTextDto,
   FileEntryDto,
@@ -248,14 +250,15 @@ export async function diffOpen(
   return res.data;
 }
 
-/** Build a merge's whole-file content from a text compare: every block whose
- *  decision is `true` spliced in left → right, the rest kept. The caller
- *  writes it to whichever side the target is. */
+/** Build a text compare's merge from the per-block decisions: every `toRight`
+ *  block splices its left lines over its right ones, every `toLeft` block the
+ *  reverse — each side with an applied block comes back whole, the other as
+ *  null. The caller writes each present side to wherever that side lives. */
 export async function diffApply(
   diff: DiffTextDto,
-  decisions: boolean[]
-): Promise<string> {
-  // A pure computation that cannot fail: the command returns the content
+  decisions: BlockDecisionDto[]
+): Promise<DiffMergeDto> {
+  // A pure computation that cannot fail: the command returns the merge
   // directly, not the ok/error envelope.
   return commands.diffApply(diff, decisions);
 }

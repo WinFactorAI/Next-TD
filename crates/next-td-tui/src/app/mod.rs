@@ -1182,6 +1182,17 @@ impl App {
                     let remaining = fm.pending_ops + self.sftp_queue.len();
                     self.view.status_message = Some(format!("{remaining} item(s) remaining…"));
                 } else {
+                    // A compare write-back's re-compare: the queue has fully
+                    // drained, so the compare's own reads can go — the fresh
+                    // outcome then replaces the view in place (`DiffReady`).
+                    // Its progress popup closes now; the send itself waits
+                    // for the view state below to settle.
+                    let refresh_sides = fm.diff_refresh_sides.take().filter(|_| !fm.diff_comparing);
+                    if refresh_sides.is_some()
+                        && matches!(fm.popup, Some(FileManagerPopup::TransferProgress { .. }))
+                    {
+                        fm.popup = None;
+                    }
                     // All queued operations finished — close the progress and refresh.
                     // A transfer hidden while stopping leaves other popups alone.
                     if matches!(fm.popup, Some(FileManagerPopup::TransferProgress { .. })) {
@@ -1199,6 +1210,14 @@ impl App {
                         }
                         None => None,
                     };
+                    // The write-back's re-compare: refused (no session to
+                    // compare through) simply leaves the view closed — there
+                    // is nothing to refresh against.
+                    if let Some(sides) = refresh_sides {
+                        let left = sides.left;
+                        let right = sides.right;
+                        self.fm_diff_send(left, right);
+                    }
                     self.refresh_active_panels().await;
                 }
             }

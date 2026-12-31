@@ -390,12 +390,13 @@ async diffOpen(left: DiffEndpointDto, right: DiffEndpointDto) : Promise<Result<D
 }
 },
 /**
- * Builds a merge's whole-file content from a text compare: every block
- * whose decision is `true` spliced in **left → right**, the rest of the
- * right side kept line for line. Pure, and direct — the caller then writes
- * it to whichever side the target is.
+ * Builds a text compare's merge from the per-block decisions: every
+ * `toRight` block splices its **left** lines over its **right** ones, every
+ * `toLeft` block the reverse — and each side that has an applied block comes
+ * back with its new whole-file content, the other as `null`. Pure, and
+ * direct — the caller writes each present side wherever that side lives.
  */
-async diffApply(diff: DiffTextDto, decisions: boolean[]) : Promise<string> {
+async diffApply(diff: DiffTextDto, decisions: BlockDecisionDto[]) : Promise<DiffMergeDto> {
     return await TAURI_INVOKE("diff_apply", { diff, decisions });
 },
 /**
@@ -927,6 +928,12 @@ export type ApiCommandDto = { name: string; content: string }
  * Whose token a successful ping saw (`GET /api/v1/ping`).
  */
 export type ApiPingDto = { username?: string | null; nickname?: string | null }
+/**
+ * One block's decision (tech-gui.md §4.1): keep it as the diff shows it,
+ * splice its **left** lines over its **right** ones (`toRight`), or the
+ * reverse (`toLeft`).
+ */
+export type BlockDecisionDto = "keep" | "toRight" | "toLeft"
 export type CommandError = { message: string }
 /**
  * Live connection state for a host (tech-gui.md §4.1). Internally tagged so the
@@ -960,6 +967,12 @@ export type DiffEndpointDto =
  */
 export type DiffKindDto = { kind: "same" } | { kind: "text"; diff: DiffTextDto } | { kind: "binary" } | { kind: "tooLarge" }
 /**
+ * Both sides' merged contents `diff_apply` builds (tech-gui.md §4.1). A side
+ * is `null` when no block was applied toward it — then that file is not
+ * written at all.
+ */
+export type DiffMergeDto = { left: string | null; right: string | null }
+/**
  * A compare's whole result: what kind of difference, plus each side's
  * facts.
  */
@@ -967,8 +980,7 @@ export type DiffResultDto = { kind: DiffKindDto; left: SideMetaDto; right: SideM
 /**
  * The text of a text compare: the line arrays with their endings kept,
  * and the blocks (tech-gui.md §4.1). Outbound inside `DiffKindDto::Text`,
- * inbound again for `diff_apply`'s merge — which splices the chosen
- * blocks' **left** lines over the **right** ones.
+ * inbound again for `diff_apply`'s merge.
  */
 export type DiffTextDto = { leftLines: string[]; rightLines: string[]; blocks: DiffBlockDto[] }
 /**

@@ -3,6 +3,7 @@
 
 use super::*;
 use next_td_core::config::snippets::SnippetScope;
+use next_td_core::diff::BlockDecision;
 use next_td_core::ssh::session::SshSession;
 
 impl App {
@@ -709,21 +710,32 @@ impl App {
                     return Ok(());
                 };
                 // The row under the cursor names the block whose decision
-                // toggles; an equal row toggles nothing.
+                // cycles; an equal row decides nothing.
                 let Some(block) = dv.rows.get(dv.cursor).and_then(|r| r.block) else {
                     return Ok(());
                 };
                 let Some(decision) = dv.decisions.get_mut(block as usize) else {
                     return Ok(());
                 };
-                *decision = !*decision;
+                *decision = match *decision {
+                    BlockDecision::Keep => BlockDecision::ToRight,
+                    BlockDecision::ToRight => BlockDecision::ToLeft,
+                    BlockDecision::ToLeft => BlockDecision::Keep,
+                };
             }
 
             AppAction::FmDiffSetAll(apply) => {
                 let Some(FileManagerPopup::DiffView(dv)) = &mut self.view.file_manager.popup else {
                     return Ok(());
                 };
-                dv.decisions.iter_mut().for_each(|d| *d = apply);
+                // `true` is the whole merge left → right; wholesale reverse
+                // stays `x` (swap the sides) then `A`.
+                let target = if apply {
+                    BlockDecision::ToRight
+                } else {
+                    BlockDecision::Keep
+                };
+                dv.decisions.iter_mut().for_each(|d| *d = target);
             }
 
             AppAction::FmDiffSwap => {

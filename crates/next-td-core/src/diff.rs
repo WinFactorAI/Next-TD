@@ -9,9 +9,10 @@
 //!
 //! - [`compute`] — read bytes to a [`DiffOutcome`]: identical, a text diff of
 //!   blocks, binary (no line diff to show), or past the compare cap.
-//! - [`apply_blocks`] — the one mutation a compare offers: splicing the
-//!   chosen blocks' **left** lines over the **right** ones, left → right, into
-//!   the new whole-file content a save writes.
+//! - [`apply_blocks`] — the one mutation a compare offers: per block keep,
+//!   splice the **left** lines over the **right** ones (to right), or the
+//!   reverse (to left) — and both sides' new whole-file contents, each
+//!   present only when that side has an applied block.
 //! - [`aligned_rows`] — the two-column row model both compare views render.
 //!
 //! Lines keep their endings (`split_inclusive('\n')`), so a merged write-back
@@ -283,37 +284,93 @@ fn text_diff(left_text: &str, right_text: &str) -> TextDiff {
     }
 }
 
-/// The new whole-file content of the **right** side: every block whose
-/// decision is `true` (apply, left → right) replaced by its **left** lines,
-/// the rest of the right side kept line for line. Pure — the caller writes
-/// the result wherever the side lives.
-pub fn apply_blocks(diff: &TextDiff, decisions: &[bool]) -> String {
+/// One block's decision: keep it as the diff shows it, splice its **left**
+/// lines over its **right** ones (`ToRight`), or the reverse (`ToLeft`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockDecision {
+    /// Neither side changes.
+    Keep,
+    /// The block's right lines are replaced by its left lines.
+    ToRight,
+    /// The block's left lines are replaced by its right lines.
+    ToLeft,
+}
+
+/// Both sides' whole-file contents after [`apply_blocks`]. A side is `None`
+/// when no block was applied toward it — then it has nothing to write, and
+/// the caller leaves that file alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedMerge {
+    /// The left side's new content, when some block went to the left.
+    pub left: Option<String>,
+    /// The right side's new content, when some block went to the right.
+    pub right: Option<String>,
+}
+
+/// The merge the decisions describe: every `ToRight` block's **right** lines
+/// replaced by its **left** ones, every `ToLeft` block's **left** lines
+/// replaced by its **right** ones, everything else kept line for line. Pure —
+/// the caller writes each present side wherever that side lives.
+pub fn apply_blocks(diff: &TextDiff, decisions: &[BlockDecision]) -> AppliedMerge {
+    // Each side is built the same way: its own lines walk out in order, a
+    // block decided toward it swaps its span for the other side's lines. A
+    // side with no decision toward it is not built at all — `None`, not an
+    // unchanged copy, so the caller can tell "nothing to write".
+    let right = decisions
+        .contains(&BlockDecision::ToRight)
+        .then(|| merged_side(diff, decisions, BlockDecision::ToRight));
+    let left = decisions
+        .contains(&BlockDecision::ToLeft)
+        .then(|| merged_side(diff, decisions, BlockDecision::ToLeft));
+    AppliedMerge { left, right }
+}
+
+/// One side's whole-file content for [`apply_blocks`]: the side `toward`
+/// points at is the one being written. Its own lines are kept except where a
+/// block decided toward it, whose span is replaced by the other side's lines.
+fn merged_side(diff: &TextDiff, decisions: &[BlockDecision], toward: BlockDecision) -> String {
+    let (own_lines, other_lines) = match toward {
+        BlockDecision::ToRight => (&diff.right_lines, &diff.left_lines),
+        BlockDecision::ToLeft => (&diff.left_lines, &diff.right_lines),
+        BlockDecision::Keep => unreachable!("only a to-right or to-left side is built"),
+    };
     let mut out = String::new();
-    let mut right_i: usize = 0;
-    for (block, &apply) in diff.blocks.iter().zip(decisions) {
-        // The right lines before this block are equal on both sides.
-        while right_i < block.right.start as usize {
-            out.push_str(&diff.right_lines[right_i]);
-            right_i += 1;
+    let mut i: usize = 0;
+    for (block, &decision) in diff.blocks.iter().zip(decisions) {
+        // The lines before this block are equal on both sides.
+        let (own, other) = spans(toward, block);
+        while i < own.start as usize {
+            out.push_str(&own_lines[i]);
+            i += 1;
         }
-        let right_end = (block.right.start + block.right.len) as usize;
-        if apply {
-            let left = (block.left.start as usize)..((block.left.start + block.left.len) as usize);
-            for line in &diff.left_lines[left] {
+        let end = (own.start + own.len) as usize;
+        if decision == toward {
+            let range = (other.start as usize)..((other.start + other.len) as usize);
+            for line in &other_lines[range] {
                 out.push_str(line);
             }
         } else {
-            out.push_str(&diff.right_lines[block.right.start as usize..right_end].concat());
+            out.push_str(&own_lines[own.start as usize..end].concat());
         }
-        // The block's own right lines are consumed either way: applied over,
-        // or kept — both by the branches above.
-        right_i = right_end;
+        // The block's own lines are consumed either way: replaced by the
+        // other side's, or kept — both by the branches above.
+        i = end;
     }
-    while right_i < diff.right_lines.len() {
-        out.push_str(&diff.right_lines[right_i]);
-        right_i += 1;
+    while i < own_lines.len() {
+        out.push_str(&own_lines[i]);
+        i += 1;
     }
     out
+}
+
+/// A block's span on the side `toward` points at, with the other side's
+/// beside it — the pair [`merged_side`] walks per block.
+fn spans(toward: BlockDecision, block: &DiffBlock) -> (LineSpan, LineSpan) {
+    match toward {
+        BlockDecision::ToRight => (block.right, block.left),
+        BlockDecision::ToLeft => (block.left, block.right),
+        BlockDecision::Keep => unreachable!("only a to-right or to-left side is built"),
+    }
 }
 
 /// The side-by-side rows of a text diff: equal lines paired across, a block
@@ -653,8 +710,10 @@ mod tests {
     #[test]
     fn applying_nothing_keeps_the_right_side_as_is() {
         let diff = diff_of("a\nb1\nc\n", "a\nb2\nc\n");
-        let out = apply_blocks(&diff, &[false]);
-        assert_eq!(out, "a\nb2\nc\n");
+        // Every block kept: neither side is written, both files stand.
+        let merge = apply_blocks(&diff, &[BlockDecision::Keep]);
+        assert_eq!(merge.right, None);
+        assert_eq!(merge.left, None);
     }
 
     #[test]
@@ -667,8 +726,9 @@ mod tests {
                 right: span(0, 1)
             }]
         );
-        let out = apply_blocks(&diff, &[true]);
-        assert_eq!(out, "1\n2\n");
+        let merge = apply_blocks(&diff, &[BlockDecision::ToRight]);
+        assert_eq!(merge.right.as_deref(), Some("1\n2\n"));
+        assert_eq!(merge.left, None);
     }
 
     #[test]
@@ -688,12 +748,53 @@ mod tests {
                 },
             ]
         );
-        let out = apply_blocks(&diff, &[true, false]);
-        // Applying the replace takes the `A`; not applying the insert keeps `Y`.
-        assert_eq!(out, "1\nA\n2\nY\n");
-        let out = apply_blocks(&diff, &[false, true]);
-        // Applying only the insert drops `Y`: the left side has no line there.
-        assert_eq!(out, "1\nX\n2\n");
+        // To-right on the replace, keep on the insert: the right side takes
+        // the `A` and keeps `Y`; the left side is not written at all.
+        let merge = apply_blocks(&diff, &[BlockDecision::ToRight, BlockDecision::Keep]);
+        assert_eq!(merge.right.as_deref(), Some("1\nA\n2\nY\n"));
+        assert_eq!(merge.left, None);
+        // To-right on the insert alone drops `Y`: the left has no line there.
+        let merge = apply_blocks(&diff, &[BlockDecision::Keep, BlockDecision::ToRight]);
+        assert_eq!(merge.right.as_deref(), Some("1\nX\n2\n"));
+        assert_eq!(merge.left, None);
+    }
+
+    #[test]
+    fn applying_both_ways_writes_both_sides_each_toward_its_decision() {
+        // The same two-block diff, decided both ways at once: block 0 goes to
+        // the right (`X` → `A`), block 1 to the left (`B` → `Y`).
+        let diff = diff_of("1\nA\n2\nB\n", "1\nX\n2\nY\n");
+        let merge = apply_blocks(&diff, &[BlockDecision::ToRight, BlockDecision::ToLeft]);
+        // The right side takes block 0's `A` and keeps its `Y`; the left side
+        // keeps its `A` and takes block 1's `Y`. The two files meet.
+        assert_eq!(merge.right.as_deref(), Some("1\nA\n2\nY\n"));
+        assert_eq!(merge.left.as_deref(), Some("1\nA\n2\nY\n"));
+    }
+
+    #[test]
+    fn applying_only_to_the_left_writes_the_left_side_alone() {
+        let diff = diff_of("1\nA\n2\n", "1\nX\n2\n");
+        let merge = apply_blocks(&diff, &[BlockDecision::ToLeft]);
+        // The left side takes the right's `X`; the right side is not written.
+        assert_eq!(merge.left.as_deref(), Some("1\nX\n2\n"));
+        assert_eq!(merge.right, None);
+    }
+
+    #[test]
+    fn a_left_only_block_applied_to_the_left_deletes_it_from_the_left() {
+        // `gone` exists only on the left (a deletion in right's terms); to
+        // the left it takes the right's (empty) lines — it goes.
+        let diff = diff_of("a\ngone\nc\n", "a\nc\n");
+        assert_eq!(
+            diff.blocks,
+            vec![DiffBlock {
+                left: span(1, 1),
+                right: span(1, 0)
+            }]
+        );
+        let merge = apply_blocks(&diff, &[BlockDecision::ToLeft]);
+        assert_eq!(merge.left.as_deref(), Some("a\nc\n"));
+        assert_eq!(merge.right, None);
     }
 
     #[test]

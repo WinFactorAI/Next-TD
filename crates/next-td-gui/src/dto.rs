@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use next_td_core::config::app_config::UpdateConfig;
 use next_td_core::config::snippets::{Snippet, SnippetScope};
-use next_td_core::diff::{DiffBlock, DiffKind, DiffOutcome, LineSpan, SideMeta, TextDiff};
+use next_td_core::diff::{
+    AppliedMerge, BlockDecision, DiffBlock, DiffKind, DiffOutcome, LineSpan, SideMeta, TextDiff,
+};
 use next_td_core::event::{
     DetectedService, DiskInfo, MetricValue, Metrics, ProcessInfo, ServiceKind, ServiceMetric,
 };
@@ -377,14 +379,34 @@ pub struct DiffBlockDto {
 
 /// The text of a text compare: the line arrays with their endings kept,
 /// and the blocks (tech-gui.md §4.1). Outbound inside `DiffKindDto::Text`,
-/// inbound again for `diff_apply`'s merge — which splices the chosen
-/// blocks' **left** lines over the **right** ones.
+/// inbound again for `diff_apply`'s merge.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffTextDto {
     pub left_lines: Vec<String>,
     pub right_lines: Vec<String>,
     pub blocks: Vec<DiffBlockDto>,
+}
+
+/// One block's decision (tech-gui.md §4.1): keep it as the diff shows it,
+/// splice its **left** lines over its **right** ones (`toRight`), or the
+/// reverse (`toLeft`).
+#[derive(Debug, Clone, Copy, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BlockDecisionDto {
+    Keep,
+    ToRight,
+    ToLeft,
+}
+
+/// Both sides' merged contents `diff_apply` builds (tech-gui.md §4.1). A side
+/// is `null` when no block was applied toward it — then that file is not
+/// written at all.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffMergeDto {
+    pub left: Option<String>,
+    pub right: Option<String>,
 }
 
 /// What a compare found (tech-gui.md §4.1). Internally tagged on `kind`, like
@@ -520,6 +542,25 @@ impl From<DiffTextDto> for TextDiff {
             left_lines: dto.left_lines,
             right_lines: dto.right_lines,
             blocks: dto.blocks.into_iter().map(DiffBlock::from).collect(),
+        }
+    }
+}
+
+impl From<BlockDecisionDto> for BlockDecision {
+    fn from(dto: BlockDecisionDto) -> Self {
+        match dto {
+            BlockDecisionDto::Keep => Self::Keep,
+            BlockDecisionDto::ToRight => Self::ToRight,
+            BlockDecisionDto::ToLeft => Self::ToLeft,
+        }
+    }
+}
+
+impl From<AppliedMerge> for DiffMergeDto {
+    fn from(merge: AppliedMerge) -> Self {
+        Self {
+            left: merge.left,
+            right: merge.right,
         }
     }
 }

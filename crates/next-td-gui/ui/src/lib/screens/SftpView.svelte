@@ -6,6 +6,7 @@
   // `sftp-*` events, §3.4). Local browsing uses list_local_dir (returns directly);
   // remote uses sftp_list (arrives as an event). Semantic tokens only (§5.1).
   import { onMount, onDestroy } from 'svelte';
+  import { get } from 'svelte/store';
   import { homeDir } from '@tauri-apps/api/path';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import { Button, Icon } from '$lib/theme';
@@ -352,21 +353,65 @@
     void runDiff(stage.right, stage.left);
   }
 
-  // The compare's write-back. The target side's file gets the merge, by its
-  // own write path: a remote one through the owning session's op queue (the
-  // same as the viewer's save — progress, cancellation, the pane re-listed),
-  // a local one directly.
-  async function saveDiff(target: DiffEndpoint, merged: string): Promise<void> {
-    if (target.place === 'local') {
-      await writeLocalFile(target.path, merged);
-      // The pane's listing shows the new size and mtime.
-      if (view) void refreshLocal(view.local.path);
-    } else {
-      const id = target.sessionId ?? backendId;
-      if (id == null) throw new Error('no file session');
-      sftp.pushOp(id, { kind: 'write', name: baseName(target.path), refresh: 'remote' });
-      void sftpWrite(id, target.path, merged).catch(onDispatchError(id));
+  // The compare's write-back: each side with an applied block gets its merge,
+  // by its own write path — a local one directly, a remote one through the
+  // owning session's op queue (the same as the viewer's save — progress,
+  // cancellation, the pane re-listed). The view stays open; once both writes
+  // have landed, the compare re-runs on the same sides and the fresh result
+  // replaces the old one in place.
+  async function saveDiff(leftMerged: string | null, rightMerged: string | null): Promise<void> {
+    const stage = diffStage;
+    if (!stage) return;
+    for (const [side, merged] of [
+      [stage.left, leftMerged],
+      [stage.right, rightMerged]
+    ] as const) {
+      if (merged == null) continue;
+      if (side.place === 'local') {
+        await writeLocalFile(side.path, merged);
+        // The pane's listing shows the new size and mtime.
+        if (view) void refreshLocal(view.local.path);
+      } else {
+        const id = side.sessionId ?? backendId;
+        if (id == null) throw new Error('no file session');
+        // The op queue gives the write its progress and its place in line,
+        // but the invoke only dispatches — the bytes land when the core's
+        // op-done event pops the op. Await that pop, so the re-compare below
+        // reads the file as it is after the write, and a failed write
+        // surfaces here (the viewer keeps its old diff).
+        const queued = get(sftp).get(id)?.pending.length ?? 0;
+        sftp.pushOp(id, { kind: 'write', name: baseName(side.path), refresh: 'remote' });
+        try {
+          await sftpWrite(id, side.path, merged);
+        } catch (err) {
+          // A rejected dispatch would otherwise wedge the op-done FIFO.
+          onDispatchError(id)(err);
+          throw err;
+        }
+        await waitForPendingOps(id, queued);
+      }
     }
+    void runDiff(stage.left, stage.right);
+  }
+
+  /** Resolves when the session's pending ops drop back to `queued` — the op
+   *  this caller pushed has had its op-done (FIFO, so every op ahead of it
+   *  is done too). Rejects when that op failed. */
+  function waitForPendingOps(id: number, queued: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const unsubscribe = sftp.subscribe((sessions) => {
+        const session = sessions.get(id);
+        if ((session?.pending.length ?? 0) > queued) return;
+        unsubscribe();
+        // The just-popped op is the newest history entry; its outcome is ours.
+        const done = session?.history.at(-1);
+        if (done && !done.ok) {
+          reject(new Error(done.error ?? translate('sftp.operationFailed')));
+        } else {
+          resolve();
+        }
+      });
+    });
   }
 
   function closeDiff(): void {

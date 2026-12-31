@@ -2,10 +2,12 @@
   // The side-by-side compare view: both sides' lines in two columns, a
   // changed block's rows tinted (red where the base's line stands alone,
   // green where the target's does), and a header strip per block carrying
-  // its apply toggle — the one decision a compare has: splice this block's
-  // **left** lines over its **right** ones (left → right). Pure display and
+  // its decision — a three-state cycle: keep the block, splice its **left**
+  // lines over its **right** ones (→), or the reverse (←). Pure display and
   // decisions state; the parent performs the swap (a re-compare of the
-  // sides the other way round) and the write-back of the merge.
+  // sides the other way round) and the write-back of the applied sides —
+  // the view stays open, and the re-compare that follows the write-back
+  // replaces the diff in place (a fresh `result` resets the decisions).
   //
   // The list is windowed: a text compare can hold 120 000 rows of lines, and
   // only the rows near the scroll position are in the DOM. Headers share the
@@ -17,11 +19,14 @@
   import {
     allDecisions,
     appliedCount,
+    appliedLeft,
+    appliedRight,
+    cycleDecision,
     freshDecisions,
     lineText,
     renderItems,
-    toggleDecision,
     windowFor,
+    type BlockDecision,
     type DiffEndpoint
   } from '$lib/stores/diff';
   import { diffApply } from '$lib/ipc/commands';
@@ -38,16 +43,18 @@
     onClose
   }: {
     result: DiffResultDto;
-    /** The base side — its blocks' lines are what an apply splices in. */
+    /** The base side — the ← decisions write its file. */
     left: DiffEndpoint;
-    /** The target side — the write-back's destination. */
+    /** The target side — the → decisions write its file. */
     right: DiffEndpoint;
-    /** A re-compare in flight (a swap): the controls stand down for it. */
+    /** A re-compare in flight (a swap or a post-write refresh): the
+     *  controls stand down for it. */
     busy?: boolean;
     /** Re-compare with the sides exchanged. */
     onSwap: () => void;
-    /** Write the merge to the target; rejects on failure, which stays here. */
-    onSave: (target: DiffEndpoint, merged: string) => Promise<void>;
+    /** Write each side's merge (`null` = that side has no applied blocks
+     *  and its file is untouched); rejects on failure, which stays here. */
+    onSave: (leftMerged: string | null, rightMerged: string | null) => Promise<void>;
     onClose: () => void;
   } = $props();
 
@@ -55,9 +62,9 @@
   const text = $derived(result.kind.kind === 'text' ? result.kind.diff : null);
   const items = $derived(text ? renderItems(text) : []);
 
-  // Decisions reset with the result (a swap re-compares; the old blocks are
-  // not the new ones), as does the scroll.
-  let decisions = $state<boolean[]>([]);
+  // Decisions reset with the result (a swap or a post-write refresh
+  // re-compares; the old blocks are not the new ones), as does the scroll.
+  let decisions = $state<BlockDecision[]>([]);
   let scrollTop = $state(0);
   let viewport = $state(0);
   let confirmSave = $state(false);
@@ -83,17 +90,26 @@
     return `${$t('sftp.diff.place.otherHost')}${side.hostName ? ` · ${side.hostName}` : ''}`;
   }
 
+  /** A block header's label for the state its decision is in. */
+  function decisionLabel(decision: BlockDecision): string {
+    if (decision === 'toRight') return $t('sftp.diff.decision.toRight');
+    if (decision === 'toLeft') return $t('sftp.diff.decision.toLeft');
+    return $t('sftp.diff.decision.keep');
+  }
+
   async function save(): Promise<void> {
     if (!text || appliedCount(decisions) === 0) return;
     confirmSave = false;
     saving = true;
     error = undefined;
     try {
-      // The merge is built where the engine lives: every applied block's left
-      // lines spliced over its right ones, the rest of the right side kept.
-      const merged = await diffApply(text, decisions);
-      await onSave(right, merged);
-      onClose();
+      // The merge is built where the engine lives: every → block's left
+      // lines spliced over its right ones, every ← block the reverse — each
+      // side with an applied block comes back whole, the other as null.
+      const merge = await diffApply(text, decisions);
+      // The writes land; the parent then re-compares the same sides, and
+      // the fresh result (a new identity) resets this view's decisions.
+      await onSave(merge.left, merge.right);
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -139,7 +155,7 @@
             class={toolBtn}
             title={$t('sftp.diff.applyAll')}
             disabled={busy || saving}
-            onclick={() => (decisions = allDecisions(text.blocks.length, true))}
+            onclick={() => (decisions = allDecisions(text.blocks.length, 'toRight'))}
           >
             {$t('sftp.diff.applyAll')}
           </button>
@@ -148,7 +164,7 @@
             class={toolBtn}
             title={$t('sftp.diff.resetAll')}
             disabled={busy || saving}
-            onclick={() => (decisions = allDecisions(text.blocks.length, false))}
+            onclick={() => (decisions = allDecisions(text.blocks.length, 'keep'))}
           >
             {$t('sftp.diff.resetAll')}
           </button>
@@ -199,23 +215,25 @@
           {#each items.slice(win.start, win.start + win.count) as item, i (win.start + i)}
             {@const index = win.start + i}
             {#if item.kind === 'header'}
-              {@const applied = decisions[item.block]}
+              {@const decision = decisions[item.block]}
               <button
                 type="button"
-                role="checkbox"
-                aria-checked={applied}
-                aria-label={$t('sftp.diff.applyBlock')}
+                aria-label={decisionLabel(decision)}
+                title={decisionLabel(decision)}
                 class="absolute inset-x-0 flex h-6 items-center gap-2 px-3 text-left transition
                   hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2
-                  focus-visible:ring-focus {applied ? 'bg-surface-inset' : ''}"
+                  focus-visible:ring-focus {decision !== 'keep' ? 'bg-surface-inset' : ''}"
                 style="top: {index * ROW_H}px"
-                onclick={() => (decisions = toggleDecision(decisions, item.block))}
+                onclick={() => (decisions = cycleDecision(decisions, item.block))}
               >
+                <!-- The decision glyph: empty box to keep, → to the right, ← to the left. -->
                 <span
-                  class="grid h-3.5 w-3.5 shrink-0 place-items-center rounded border transition
-                    {applied ? 'border-accent bg-accent text-accent-fg' : 'border-strong text-transparent'}"
+                  class="grid h-3.5 w-3.5 shrink-0 place-items-center rounded border text-[0.6rem] font-bold transition
+                    {decision === 'keep'
+                      ? 'border-strong text-transparent'
+                      : 'border-accent bg-accent text-accent-fg'}"
                 >
-                  {#if applied}<Icon name="check" size={10} />{/if}
+                  {#if decision === 'toRight'}→{:else if decision === 'toLeft'}←{/if}
                 </span>
                 <span class="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-muted">
                   {$t('sftp.diff.block', { n: item.block + 1 })}
@@ -224,7 +242,7 @@
             {:else}
               {@const row = item.row}
               {@const changed = row.block != null}
-              {@const applied = row.block != null && decisions[row.block] === true}
+              {@const applied = row.block != null && decisions[row.block] !== 'keep'}
               <div
                 class="absolute inset-x-0 grid grid-cols-2 divide-x divide-default"
                 style="top: {index * ROW_H}px;{applied
@@ -272,7 +290,8 @@
       <span>
         {#if text}
           {$t('sftp.diff.applied', {
-            applied: appliedCount(decisions),
+            right: appliedRight(decisions),
+            left: appliedLeft(decisions),
             count: text.blocks.length
           })}
         {/if}
@@ -289,7 +308,12 @@
     <div class="space-y-3 px-5 py-4">
       <h2 class="text-sm font-semibold">{$t('sftp.diff.confirmTitle')}</h2>
       <p class="text-sm text-muted">{$t('sftp.diff.confirmBody')}</p>
-      <p class="truncate font-mono text-xs text-faint" title={right.path}>{right.path}</p>
+      <!-- Both sides are named: either of them (or both) may be the one
+           written, depending on where decisions point. -->
+      <div class="min-w-0 space-y-1 font-mono text-xs text-faint">
+        <p class="truncate" title={left.path}>{left.path}</p>
+        <p class="truncate" title={right.path}>{right.path}</p>
+      </div>
       <div class="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onclick={() => (confirmSave = false)}>
           {$t('common.cancel')}

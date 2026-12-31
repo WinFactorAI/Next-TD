@@ -8,12 +8,15 @@ import {
   allDecisions,
   alignedRows,
   appliedCount,
+  appliedLeft,
+  appliedRight,
+  cycleDecision,
   endpointDto,
   freshDecisions,
   lineText,
   renderItems,
-  toggleDecision,
-  windowFor
+  windowFor,
+  type BlockDecision
 } from './diff';
 
 const span = (start: number, len: number) => ({ start, len });
@@ -49,18 +52,40 @@ describe('endpointDto', () => {
 
 describe('decisions', () => {
   it('starts with every block kept', () => {
-    expect(freshDecisions(3)).toEqual([false, false, false]);
+    expect(freshDecisions(3)).toEqual(['keep', 'keep', 'keep']);
   });
 
-  it('toggles one block, leaving the rest', () => {
-    expect(toggleDecision([false, false], 1)).toEqual([false, true]);
-    expect(toggleDecision([true, false], 1)).toEqual([true, true]);
+  it('cycles one block keep → toRight → toLeft → keep, leaving the rest', () => {
+    const decisions: BlockDecision[] = ['keep', 'keep'];
+    expect(cycleDecision(decisions, 0)).toEqual(['toRight', 'keep']);
+    expect(cycleDecision(cycleDecision(decisions, 0), 0)).toEqual(['toLeft', 'keep']);
+    expect(cycleDecision(cycleDecision(cycleDecision(decisions, 0), 0), 0)).toEqual([
+      'keep',
+      'keep'
+    ]);
+    expect(cycleDecision(decisions, 1)).toEqual(['keep', 'toRight']);
+    // The input decisions stay untouched (the cycle returns a new array).
+    expect(decisions).toEqual(['keep', 'keep']);
   });
 
-  it('applies or keeps all at once, and counts what is applied', () => {
-    expect(allDecisions(2, true)).toEqual([true, true]);
-    expect(appliedCount([true, false, true])).toBe(2);
+  it('sets every block at once, and counts what is applied per direction', () => {
+    expect(allDecisions(2, 'toRight')).toEqual(['toRight', 'toRight']);
+    expect(allDecisions(2, 'keep')).toEqual(['keep', 'keep']);
+    // One of each direction: both sides get a write, the count sees both.
+    const mixed: BlockDecision[] = ['toRight', 'toLeft', 'keep'];
+    expect(appliedCount(mixed)).toBe(2);
+    expect(appliedRight(mixed)).toBe(1);
+    expect(appliedLeft(mixed)).toBe(1);
     expect(appliedCount(freshDecisions(2))).toBe(0);
+    expect(appliedRight(freshDecisions(2))).toBe(0);
+    expect(appliedLeft(freshDecisions(2))).toBe(0);
+  });
+
+  it('counts a bidirectional mixed choice so each side knows it is written', () => {
+    const decisions: BlockDecision[] = ['toRight', 'keep', 'toRight', 'toLeft'];
+    expect(appliedCount(decisions)).toBe(3);
+    expect(appliedRight(decisions)).toBe(2);
+    expect(appliedLeft(decisions)).toBe(1);
   });
 });
 
