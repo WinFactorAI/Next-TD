@@ -316,8 +316,16 @@ pub fn materialize_synced_key(host_name: &str, pem: &str) -> Result<std::path::P
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("cannot chmod {}", tmp.display()))?;
     #[cfg(not(unix))]
-    std::fs::set_permissions(&tmp, std::fs::Permissions::readonly(false))
-        .with_context(|| format!("cannot prepare {}", tmp.display()))?;
+    {
+        // `Permissions` has no constructor off unix — `readonly` is a getter —
+        // so take the file's own permissions and clear the read-only bit, the
+        // only bit a Windows Permissions carries. Compiled only on Windows, so
+        // this had waited for the first Windows CI run to be exercised.
+        let mut perms = std::fs::metadata(&tmp)?.permissions();
+        perms.set_readonly(false);
+        std::fs::set_permissions(&tmp, perms)
+            .with_context(|| format!("cannot prepare {}", tmp.display()))?;
+    }
     std::fs::rename(&tmp, &final_path).context("cannot move the synced key into place")?;
     Ok(final_path)
 }
