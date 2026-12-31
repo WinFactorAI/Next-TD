@@ -31,7 +31,7 @@ development workflow, coding conventions, and review process.
 **Clone and build:**
 
 ```bash
-git clone https://git.chusentech.com/chusen/next-td.git
+git clone https://github.com/WinFactorAI/Next-TD.git
 cd next-td
 cargo build
 ```

@@ -15,10 +15,11 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 use tar::Archive;
 
-/// Gitea server that hosts Next-TD releases.
-const HOST: &str = "git.chusentech.com";
+/// GitHub, where Next-TD releases are published — install.sh, the README's
+/// download links and the app's update check all address the same repo.
+const HOST: &str = "github.com";
 /// `owner/name` of the release repository on that server.
-const REPO: &str = "chusen/next-td";
+const REPO: &str = "WinFactorAI/Next-TD";
 /// Timeout applied to every network request the updater makes.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 /// Target triple this binary was built for (provided by `build.rs`).
@@ -145,7 +146,10 @@ struct GithubRelease {
 
 /// Fetches the `tag_name` of the latest (non-prerelease) GitHub release.
 async fn fetch_latest_tag() -> Result<String> {
-    let url = format!("https://{HOST}/api/v1/repos/{REPO}/releases/latest");
+    // The GitHub REST endpoint, not a path under HOST: `api.github.com` is a
+    // different origin from `github.com`. Gitea put its API under the same
+    // host; GitHub does not.
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let release: GithubRelease = http_client()?
         .get(&url)
         .send()
@@ -342,6 +346,24 @@ mod tests {
         assert!(InstallMethod::Homebrew.upgrade_command().is_some());
         assert!(InstallMethod::Cargo.upgrade_command().is_some());
         assert!(InstallMethod::Nix.upgrade_command().is_some());
+    }
+
+    #[test]
+    fn release_url_points_at_the_github_release() {
+        // Every surface that shows a release link builds it here — a drift
+        // between this and where install.sh / the README fetch from is a
+        // broken link, so pin the shape.
+        let info = UpdateInfo {
+            current: "1.0.0".into(),
+            latest: "1.0.2".into(),
+            tag: "v1.0.2".into(),
+            method: InstallMethod::Manual,
+            can_self_update: true,
+        };
+        assert_eq!(
+            info.release_url(),
+            "https://github.com/WinFactorAI/Next-TD/releases/tag/v1.0.2"
+        );
     }
 
     #[test]

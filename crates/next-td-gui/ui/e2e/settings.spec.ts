@@ -11,7 +11,7 @@ const HOSTS = [
 
 const UPDATE = {
   version: '2.0.0',
-  url: 'https://git.chusentech.com/chusen/next-td/releases/tag/v2.0.0',
+  url: 'https://github.com/WinFactorAI/Next-TD/releases/tag/v2.0.0',
   tag: 'v2.0.0',
   canSelfUpdate: true
 };

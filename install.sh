@@ -1,6 +1,6 @@
 #!/bin/sh
 # Next-TD installation script
-# Usage: curl -fsSL https://git.chusentech.com/chusen/next-td/raw/main/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/WinFactorAI/Next-TD/main/install.sh | sh
 
 set -e
 
@@ -11,9 +11,14 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# Gitea repository
-SERVER="https://git.chusentech.com"
-REPO="chusen/next-td"
+# GitHub repository. Releases are downloaded off github.com, but the
+# latest-release lookup goes through the REST API on api.github.com (a
+# different origin, not a path under SERVER) and raw files off
+# raw.githubusercontent.com.
+SERVER="https://github.com"
+API="https://api.github.com"
+RAW="https://raw.githubusercontent.com"
+REPO="WinFactorAI/Next-TD"
 BINARY_NAME="next-td-tui"
 
 # Print colored messages
@@ -105,10 +110,10 @@ get_latest_release() {
     # quoted string on the line (e.g. inside the release body).
     TAG_RE='s/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/'
     if command -v curl >/dev/null 2>&1; then
-        VERSION=$(curl -fsSL "${SERVER}/api/v1/repos/$REPO/releases/latest" | \
+        VERSION=$(curl -fsSL "${API}/repos/$REPO/releases/latest" | \
                   tr ',' '\n' | grep '"tag_name":' | sed -E "$TAG_RE")
     elif command -v wget >/dev/null 2>&1; then
-        VERSION=$(wget -qO- "${SERVER}/api/v1/repos/$REPO/releases/latest" | \
+        VERSION=$(wget -qO- "${API}/repos/$REPO/releases/latest" | \
                   tr ',' '\n' | grep '"tag_name":' | sed -E "$TAG_RE")
     else
         print_error "Neither curl nor wget found. Please install one of them."
@@ -263,7 +268,7 @@ install_man_page() {
 
     print_info "Installing man page..."
 
-    MAN_URL="${SERVER}/$REPO/raw/$VERSION/doc/next-td-tui.1"
+    MAN_URL="${RAW}/$REPO/$VERSION/doc/next-td-tui.1"
     if [ "$IS_TERMUX" = "1" ]; then
         MAN_DIR="$PREFIX/share/man/man1"
     else
@@ -480,7 +485,7 @@ install_gui_linux() {
     APPS_DIR="$HOME/.local/share/applications"
     ICON_DIR="$HOME/.local/share/icons"
     mkdir -p "$APPS_DIR" "$ICON_DIR"
-    curl -fsSL "${SERVER}/$REPO/raw/$VERSION/crates/next-td-gui/icons/128x128.png" \
+    curl -fsSL "${RAW}/$REPO/$VERSION/crates/next-td-gui/icons/128x128.png" \
         -o "$ICON_DIR/next-td.png" 2>/dev/null || true
     cat > "$APPS_DIR/next-td.desktop" <<EOF
 [Desktop Entry]

@@ -23,10 +23,10 @@
 One command on macOS and Linux:
 
 ```bash
-curl -fsSL https://git.chusentech.com/chusen/next-td/raw/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/WinFactorAI/Next-TD/main/install.sh | sh
 ```
 
-The script detects your OS and architecture and installs the latest desktop build — into `/Applications` on macOS, your app menu on Linux. Want the terminal app instead, or both? `curl … | sh -s -- --tui` (or `--both`). Prefer clicking? Grab the file for your platform from [**Releases**](https://git.chusentech.com/chusen/next-td/releases/latest).
+The script detects your OS and architecture and installs the latest desktop build — into `/Applications` on macOS, your app menu on Linux. Want the terminal app instead, or both? `curl … | sh -s -- --tui` (or `--both`). Prefer clicking? Grab the file for your platform from [**Releases**](https://github.com/WinFactorAI/Next-TD/releases/latest).
 
 | Platform | File |
 |----------|------|
@@ -117,15 +117,15 @@ Same engine underneath: the repo is a cargo workspace where `crates/next-td-core
 
 ```bash
 # cargo — build from source
-cargo install --git https://git.chusentech.com/chusen/next-td.git next-td-tui
+cargo install --git https://github.com/WinFactorAI/Next-TD.git next-td-tui
 
 # nix
-nix run git+https://git.chusentech.com/chusen/next-td
+nix run git+https://github.com/WinFactorAI/Next-TD
 ```
 
 Then run `next-td-tui`. Press `a` to add a host, `/` to search, `g` to group by tag, `?` for help, `Shift+K` to set up keys on the selected host.
 
-Prebuilt TUI binaries for Linux, macOS, Windows and Termux live on the [Releases](https://git.chusentech.com/chusen/next-td/releases) page under the `next-td-tui-*` files. Config sits in `~/.config/next-td/` on Linux, `~/Library/Application Support/next-td/` on macOS, `%APPDATA%\next-td\` on Windows. Your `~/.ssh/config` is read at startup and never written to.
+Prebuilt TUI binaries for Linux, macOS, Windows and Termux live on the [Releases](https://github.com/WinFactorAI/Next-TD/releases) page under the `next-td-tui-*` files. Config sits in `~/.config/next-td/` on Linux, `~/Library/Application Support/next-td/` on macOS, `%APPDATA%\next-td\` on Windows. Your `~/.ssh/config` is read at startup and never written to.
 
 Full options, keybindings and config examples: `man next-td-tui`.
 
@@ -159,7 +159,7 @@ Apache 2.0. See [LICENSE](LICENSE). Based on [omnyssh](https://github.com/timhar
 
 ### ⭐ Star the repo if Next-TD saved you a terminal tab
 
-[Report a bug](https://git.chusentech.com/chusen/next-td/issues) •
-[Request a feature](https://git.chusentech.com/chusen/next-td/issues)
+[Report a bug](https://github.com/WinFactorAI/Next-TD/issues) •
+[Request a feature](https://github.com/WinFactorAI/Next-TD/issues)
 
 </div>
