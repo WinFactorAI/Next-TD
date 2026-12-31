@@ -56,6 +56,7 @@ jobs:
   #
   # runner → target mapping:
   #   ubuntu-22.04   → x86_64-unknown-linux-gnu   (older glibc for wider compat)
+  #   ubuntu-22.04   → x86_64-unknown-linux-musl  (static; Termux on Intel devices)
   #   ubuntu-22.04   → aarch64-unknown-linux-musl (static, cross-compiled; runs on Termux)
   #   macos-latest   → x86_64-apple-darwin        (ARM runner, cross-compiled)
   #   macos-latest   → aarch64-apple-darwin       (Apple Silicon runner, native)
@@ -82,6 +83,15 @@ jobs:
             runner:  ubuntu-22.04
             binary:  next-td-tui
             archive: next-td-tui-aarch64-unknown-linux-musl.tar.gz
+
+          # The x86_64 twin of the one above. install.sh maps Termux to the musl
+          # target whatever the architecture is, so Intel Android (emulators,
+          # Chromebooks) downloads this archive — without it the installer fetches
+          # a URL the release does not carry.
+          - target:  x86_64-unknown-linux-musl
+            runner:  ubuntu-22.04
+            binary:  next-td-tui
+            archive: next-td-tui-x86_64-unknown-linux-musl.tar.gz
 
           - target:  x86_64-apple-darwin
             runner:  macos-latest
@@ -116,7 +126,9 @@ jobs:
             ${{ matrix.target }}-cargo-
 
       # Cross-linker for the aarch64-musl target. Rust bundles the musl libc
-      # itself; gcc-aarch64-linux-gnu only supplies the ELF linker.
+      # itself; gcc-aarch64-linux-gnu only supplies the ELF linker. The x86_64-musl
+      # build needs nothing extra: the host compiler is the ELF linker for that
+      # same arch, so the stock `cc` does the job.
       - name: Install aarch64 cross linker
         if: matrix.target == 'aarch64-unknown-linux-musl'
         timeout-minutes: 6
@@ -139,6 +151,8 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_musl: aarch64-linux-gnu-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc
+          CC_x86_64_unknown_linux_musl: cc
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       # Package for Unix (tar.gz)
@@ -441,6 +455,7 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             artifacts/next-td-tui-x86_64-unknown-linux-gnu.tar.gz
+            artifacts/next-td-tui-x86_64-unknown-linux-musl.tar.gz
             artifacts/next-td-tui-aarch64-unknown-linux-musl.tar.gz
             artifacts/next-td-tui-x86_64-apple-darwin.tar.gz
             artifacts/next-td-tui-aarch64-apple-darwin.tar.gz
