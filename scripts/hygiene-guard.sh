@@ -10,6 +10,11 @@ shopt -s nocasematch # catch forbidden names regardless of case
 docs="tech-gui.md CLAUDE.md voice-brandbook.html instruction.md DISTRIBUTION.md"
 # Marker for embedded private-key material (BRE; matches SSH/TLS and PGP headers).
 key_marker='-----BEGIN [A-Z ]*PRIVATE KEY'
+# Test fixtures embed fake PEM headers on purpose. A line carrying this
+# marker is skipped by the content scan; the exemption is line-scoped, not
+# file-scoped, so a real key pasted anywhere unmarked — same file or any
+# other — still trips.
+fixture_marker='hygiene-guard: test fixture'
 
 # Fail closed: a security guard must never pass merely because it listed nothing.
 if ! tracked=$(git ls-files 2>/dev/null); then
@@ -38,11 +43,13 @@ while IFS= read -r path; do
   esac
 
   # Content scan for private keys; skip this guard's own sources, which must
-  # spell the marker out.
+  # spell the markers out.
   case $path in
     scripts/hygiene-guard.sh | scripts/hygiene-guard.test.sh) ;;
     *)
-      if [ -f "$path" ] && LC_ALL=C grep -Iq -e "$key_marker" -- "$path" 2>/dev/null; then
+      if [ -f "$path" ] \
+        && LC_ALL=C grep -Iv -e "$fixture_marker" -- "$path" 2>/dev/null \
+        | LC_ALL=C grep -Iq -e "$key_marker" --; then
         violations+=("embedded private key: $path")
       fi
       ;;

@@ -312,20 +312,15 @@ pub fn materialize_synced_key(host_name: &str, pem: &str) -> Result<std::path::P
         file.sync_all()
     })();
     write.with_context(|| format!("cannot write {}", tmp.display()))?;
+    // `0o600` keeps the key readable by its owner only. Off unix there is no
+    // mode bit: a file `File::create` just made is not read-only to begin
+    // with, and `Permissions` carries nothing else, so there is nothing to
+    // set. (Clearing the read-only bit it does carry would be a no-op on
+    // this fresh file — and clippy flags `set_readonly(false)` besides,
+    // because on unix it would make the key world-writable.)
     #[cfg(unix)]
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("cannot chmod {}", tmp.display()))?;
-    #[cfg(not(unix))]
-    {
-        // `Permissions` has no constructor off unix — `readonly` is a getter —
-        // so take the file's own permissions and clear the read-only bit, the
-        // only bit a Windows Permissions carries. Compiled only on Windows, so
-        // this had waited for the first Windows CI run to be exercised.
-        let mut perms = std::fs::metadata(&tmp)?.permissions();
-        perms.set_readonly(false);
-        std::fs::set_permissions(&tmp, perms)
-            .with_context(|| format!("cannot prepare {}", tmp.display()))?;
-    }
     std::fs::rename(&tmp, &final_path).context("cannot move the synced key into place")?;
     Ok(final_path)
 }
@@ -557,7 +552,7 @@ mod tests {
         let old_home = std::env::var("HOME").ok();
         std::env::set_var("HOME", &home);
 
-        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"; // hygiene-guard: test fixture
         let path = materialize_synced_key("web-1", pem).expect("materialized");
         assert!(path.ends_with(".ssh/next-td-sync-web-1.key"), "{path:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), pem);
@@ -586,7 +581,7 @@ mod tests {
         );
         materialize_synced_key(
             "web-1",
-            "-----BEGIN OPENSSH PRIVATE KEY-----\nnew\n-----END OPENSSH PRIVATE KEY-----",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nnew\n-----END OPENSSH PRIVATE KEY-----", // hygiene-guard: test fixture
         )
         .expect("replaced");
         assert!(std::fs::read_to_string(&path).unwrap().contains("\nnew\n"));

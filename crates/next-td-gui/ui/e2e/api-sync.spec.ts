@@ -31,7 +31,7 @@ const ASSETS = {
       tags: [],
       online: null,
       password: 'db-s3cret',
-      privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb2JmdXNjYXRlZA==\n-----END OPENSSH PRIVATE KEY-----'
+      privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb2JmdXNjYXRlZA==\n-----END OPENSSH PRIVATE KEY-----' // hygiene-guard: test fixture
     },
     // Non-SSH → not importable, hidden from the pick list.
     { name: 'win-rdp', hostname: '10.0.0.9', port: 3389, username: 'admin', protocol: 'rdp', tags: [], online: null }
@@ -465,7 +465,7 @@ test('credentials the server hands out import with the host', async ({ page }) =
   const keys = await calls(page, 'save_synced_key');
   expect(keys).toHaveLength(1);
   expect(keys[0].args.hostName).toBe('db-1');
-  expect((keys[0].args.pem as string).startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')).toBe(true);
+  expect((keys[0].args.pem as string).startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')).toBe(true); // hygiene-guard: test fixture
 
   // The host payload carries the password verbatim and points at that key.
   const imports = await calls(page, 'import_api_data');

@@ -179,10 +179,12 @@ pub async fn execute(client: &Client, sql: &str) -> Result<Outcome, String> {
                 let cells = (0..row.columns().len()).map(|i| cell(&row, i)).collect();
                 outcome.rows.push(cells);
             }
-            SimpleQueryMessage::CommandComplete(rows) => {
-                if outcome.columns.is_empty() {
-                    outcome.rows_affected = Some(rows);
-                }
+            // Empty columns = no `RowDescription` seen = not a result-set
+            // statement, so the count `CommandComplete` carries is affected
+            // rows. With columns present the `_` arm takes it: the grid
+            // shows the count itself.
+            SimpleQueryMessage::CommandComplete(rows) if outcome.columns.is_empty() => {
+                outcome.rows_affected = Some(rows);
             }
             _ => {}
         }

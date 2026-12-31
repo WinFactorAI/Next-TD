@@ -56,6 +56,14 @@ printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-
 git -C "$repo" add -f id_ed25519 && expect_fail "embedded SSH private key"
 
 setup_repo
+printf '%s\n' 'let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nx"; // hygiene-guard: test fixture' >"$repo/fake.rs"
+git -C "$repo" add -f fake.rs && expect_pass "marked fake PEM fixture line"
+
+setup_repo
+printf '%s\n' '# hygiene-guard: test fixture' '-----BEGIN OPENSSH PRIVATE KEY-----' >"$repo/sneaky.rs"
+git -C "$repo" add -f sneaky.rs && expect_fail "key on a line of its own beside a marked line"
+
+setup_repo
 printf -- '-----BEGIN PGP PRIVATE KEY BLOCK-----\nx\n-----END PGP PRIVATE KEY BLOCK-----\n' >"$repo/secret.asc"
 git -C "$repo" add -f secret.asc && expect_fail "embedded PGP private key"
 

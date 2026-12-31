@@ -166,7 +166,7 @@ describe('asset mapping', () => {
 
   it('credentials the server hands out ride the payload, blank reads as none', () => {
     const [row] = buildAssetRows(
-      [asset({ name: 'web', password: 's3cret', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nx' })],
+      [asset({ name: 'web', password: 's3cret', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nx' })], // hygiene-guard: test fixture
       new Set(),
       'root'
     );
@@ -185,7 +185,7 @@ describe('asset mapping', () => {
 describe('materializeKeys', () => {
   const rows = buildAssetRows(
     [
-      asset({ name: 'web', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nweb' }),
+      asset({ name: 'web', privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nweb' }), // hygiene-guard: test fixture
       asset({ name: 'db' }),
       asset({ name: 'vnc', protocol: 'vnc', privateKey: '-----BEGIN x' })
     ],
@@ -199,7 +199,7 @@ describe('materializeKeys', () => {
       wrote.push([hostName, pem]);
       return `/k/${hostName}.key`;
     });
-    expect(wrote).toEqual([['web', '-----BEGIN OPENSSH PRIVATE KEY-----\nweb']]);
+    expect(wrote).toEqual([['web', '-----BEGIN OPENSSH PRIVATE KEY-----\nweb']]); // hygiene-guard: test fixture
     expect(paths.get('web')).toBe('/k/web.key');
     expect(paths.size).toBe(1);
   });
