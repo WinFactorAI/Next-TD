@@ -190,7 +190,7 @@ mod tests {
         let incoming = vec![
             script("a-one", Some("srv-a")), // same name → updated
             script("a-new", Some("srv-a")), // new name → added
-            // "a-two" did not come back → removed
+                                            // "a-two" did not come back → removed
         ];
         let (list, counts) = mirror_origin_scripts(existing, "srv-a", incoming);
 

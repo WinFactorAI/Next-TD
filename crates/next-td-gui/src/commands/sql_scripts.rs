@@ -67,7 +67,9 @@ pub async fn sql_mirror_scripts(
     .map_err(|e| CommandError {
         message: format!("script mirror task failed: {e}"),
     })?
-    .map_err(|e| CommandError { message: e.to_string() })?;
+    .map_err(|e| CommandError {
+        message: e.to_string(),
+    })?;
     Ok(counts.into())
 }
 
