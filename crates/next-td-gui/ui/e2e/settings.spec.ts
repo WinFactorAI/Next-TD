@@ -16,7 +16,7 @@ const UPDATE = {
   canSelfUpdate: true
 };
 
-const INSTALLED = '1.0.0';
+const INSTALLED = '1.1.0';
 
 async function boot(
   page: Page,

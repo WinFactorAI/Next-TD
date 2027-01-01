@@ -7,7 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## Unreleased
+## 1.1.0 — 2027-01-01
 
 ### Features
 - **The snippets screen shows the SQL scripts a database server synced.** A db-kind API server's commands land in `sqlscripts.toml` — SQL for the query window, never shell for the SSH snippet runner — and until now were only reachable through the query window's script dropdown, so the importing server's tab on the snippets screen sat empty and looked like a sync that had not happened. The snippets screen now lists those scripts beside the snippets: under the importing server's tab the same way snippets list (All shows every script, Local keeps what no configured server owns), badged `SQL` with the server named faintly beside it, and the one search box filters scripts by name/​content too. A script row's action is copy — its SQL lands on the clipboard ready to paste into a query draft (the button flashes its success; a failure surfaces the usual way) — plus delete behind a confirmation that names `sqlscripts.toml`; there is no run and no edit, because SQL is not for the SSH runner. A server tab with nothing synced yet says so — "run sync on the dashboard" — instead of the old no-match line that answered a question nobody asked.

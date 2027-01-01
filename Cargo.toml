@@ -6,7 +6,7 @@ members = ["crates/next-td-core", "crates/next-td-tui", "crates/next-td-gui"]
 default-members = ["crates/next-td-core", "crates/next-td-tui"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.89"
 license = "Apache-2.0"
