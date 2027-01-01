@@ -831,6 +831,22 @@ async sqlDeleteScript(name: string) : Promise<Result<null, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Mirror one API server's script library: every local entry attributed to
+ * `origin` becomes exactly `scripts` — the server's current list, whole.
+ * Additions land, edits update in place, deletions on the server drop out
+ * here, and the server's own same-named commands stay separate rows (a
+ * name-keyed upsert — the import dialog's contract — would collapse them).
+ * Other origins and hand-written (origin-less) scripts are never touched.
+ */
+async sqlMirrorScripts(origin: string, scripts: SqlScriptDto[]) : Promise<Result<SqlSyncCountsDto, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sql_mirror_scripts", { origin, scripts }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1058,9 +1074,18 @@ dbsAdded: number; dbsUpdated: number;
 /**
  * SQL scripts imported from a database-kind server's commands
  * (`/api/v1/my-commands`): the db-server twin of the snippet cargo,
- * upserted by name into `sqlscripts.toml` the way snippets are.
+ * upserted by (name, origin) into `sqlscripts.toml` — an import picks
+ * items, it never removes. The dashboard sync mirrors the whole
+ * per-origin set instead (`sql_mirror_scripts`), folding its counts
+ * here too.
  */
-scriptsAdded: number; scriptsUpdated: number }
+scriptsAdded: number; scriptsUpdated: number; 
+/**
+ * Rows the mirror pass dropped because the server no longer holds their
+ * names. Always 0 for an import (picking never removes); the dashboard
+ * sync's mirror reports what fell away.
+ */
+scriptsRemoved: number }
 /**
  * A private key is encrypted and no passphrase is cached yet. Frontends prompt
  * once per key path; the passphrase never crosses back out of the backend.
@@ -1279,6 +1304,11 @@ export type SqlScriptDto = { name: string; content: string;
  * The API server entry id this script was imported from, when it was.
  */
 origin?: string | null }
+/**
+ * What one mirror pass over a server's script set changed — the wire form of
+ * the library's `SqlSyncCounts` for `sql_mirror_scripts`.
+ */
+export type SqlSyncCountsDto = { added: number; updated: number; removed: number }
 /**
  * One table/view under a database (MySQL) or schema (PostgreSQL).
  */

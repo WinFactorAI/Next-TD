@@ -49,7 +49,8 @@
     listSnippets,
     sqlSaveConnection,
     sqlDeleteConnection,
-    sqlListConnections
+    sqlListConnections,
+    sqlMirrorScripts
   } from '$lib/ipc/commands';
   import { buildAssetRows, buildSyncDbInputs, buildSyncInputs, materializeKeys, syncSnippets, syncSqlScripts } from '$lib/apiImport';
   import type { ImportSummaryDto } from '$lib/bindings';
@@ -119,7 +120,8 @@
         dbsAdded: 0,
         dbsUpdated: 0,
         scriptsAdded: 0,
-        scriptsUpdated: 0
+        scriptsUpdated: 0,
+        scriptsRemoved: 0
       };
       const failures: string[] = [];
       for (const server of $apiServers) {
@@ -133,30 +135,53 @@
             rows.filter((r) => r.importable),
             saveSyncedKey
           );
-          const res = await importApiData(
-            buildSyncInputs(assets.items, existing, server.defaultUser, server.id, keyPaths),
-            // A db-kind server's commands are SQL for the query window — they
-            // ride the script cargo and the snippet cargo stays empty. An
-            // ssh-kind server keeps the snippet cargo (shell for the runner).
-            server.kind === 'db' ? [] : syncSnippets(commands.items, server.id),
-            // Database-protocol assets ride the same batch: saved SQL
-            // connections attributed to this server, upserted by name.
-            buildSyncDbInputs(
-              assets.items,
-              new Set($sqlConnections.map((c) => c.name)),
-              server.defaultUser,
-              server.id
-            ),
-            server.kind === 'db' ? syncSqlScripts(commands.items, server.id) : []
+          // Hosts, snippets and db connections still ride the pick cargo: an
+          // ssh-kind server's commands are shell for the runner, and its
+          // assets upsert by name whatever the kind. A db-kind server's
+          // commands ride the mirror below instead — its scripts cargo
+          // stays empty here.
+          const hostInputs = buildSyncInputs(
+            assets.items,
+            existing,
+            server.defaultUser,
+            server.id,
+            keyPaths
           );
-          summary.hostsAdded += res.hostsAdded;
-          summary.hostsUpdated += res.hostsUpdated;
-          summary.snippetsAdded += res.snippetsAdded;
-          summary.snippetsUpdated += res.snippetsUpdated;
-          summary.dbsAdded += res.dbsAdded ?? 0;
-          summary.dbsUpdated += res.dbsUpdated ?? 0;
-          summary.scriptsAdded += res.scriptsAdded ?? 0;
-          summary.scriptsUpdated += res.scriptsUpdated ?? 0;
+          const snippetInputs =
+            server.kind === 'db' ? [] : syncSnippets(commands.items, server.id);
+          // Database-protocol assets ride the same batch: saved SQL
+          // connections attributed to this server, upserted by name.
+          const dbInputs = buildSyncDbInputs(
+            assets.items,
+            new Set($sqlConnections.map((c) => c.name)),
+            server.defaultUser,
+            server.id
+          );
+          // `import_api_data` refuses an all-empty cargo, so a server whose
+          // only freight is its script set skips straight to the mirror.
+          if (hostInputs.length + snippetInputs.length + dbInputs.length > 0) {
+            const res = await importApiData(hostInputs, snippetInputs, dbInputs, []);
+            summary.hostsAdded += res.hostsAdded;
+            summary.hostsUpdated += res.hostsUpdated;
+            summary.snippetsAdded += res.snippetsAdded;
+            summary.snippetsUpdated += res.snippetsUpdated;
+            summary.dbsAdded += res.dbsAdded ?? 0;
+            summary.dbsUpdated += res.dbsUpdated ?? 0;
+            summary.scriptsAdded += res.scriptsAdded ?? 0;
+            summary.scriptsUpdated += res.scriptsUpdated ?? 0;
+          }
+          // The db-kind server's script set mirrors: its tab reflects what
+          // the server holds right now — a re-sync updates in place and a
+          // server-side delete drops out here (the pick cargo never removes).
+          if (server.kind === 'db') {
+            const counts = await sqlMirrorScripts(
+              server.id,
+              syncSqlScripts(commands.items, server.id)
+            );
+            summary.scriptsAdded += counts.added;
+            summary.scriptsUpdated += counts.updated;
+            summary.scriptsRemoved += counts.removed;
+          }
         } catch (e) {
           // This server only: the rest still sync, and the result says which
           // ones made it and which did not.
@@ -658,6 +683,20 @@
                       added: sync.summary.dbsAdded ?? 0,
                       updated: sync.summary.dbsUpdated ?? 0
                     })}
+                  {/if}
+                  {#if (sync.summary.scriptsAdded ?? 0) +
+                      (sync.summary.scriptsUpdated ?? 0) +
+                      (sync.summary.scriptsRemoved ?? 0) >
+                    0}
+                    {' · '}{$t('apiSync.done.scripts', {
+                      added: sync.summary.scriptsAdded ?? 0,
+                      updated: sync.summary.scriptsUpdated ?? 0
+                    })}
+                    {#if (sync.summary.scriptsRemoved ?? 0) > 0}
+                      {' · '}{$t('apiSync.done.scriptsRemoved', {
+                        count: sync.summary.scriptsRemoved ?? 0
+                      })}
+                    {/if}
                   {/if}
                 </p>
                 {#if sync.failures}

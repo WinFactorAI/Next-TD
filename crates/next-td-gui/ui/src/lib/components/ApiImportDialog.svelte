@@ -56,12 +56,18 @@
       // the store stays empty until the Snippets screen is visited, which would
       // misflag every local command as new and pick it for import. A db-kind
       // server's commands import as SQL scripts, so their exists state resolves
-      // against the script library instead — same reason, fresh read.
+      // against that same server's script library — the import upserts by
+      // (name, origin), so another origin's same-named script is a different
+      // row, not an overwrite of this one — same reason, fresh read.
       const [assets, commands, localNames] = await Promise.all([
         fetchApiAssets(server.url, server.token, server.secretKey),
         fetchApiCommands(server.url, server.token),
         server.kind === 'db'
-          ? sqlListScripts().then((scripts) => scripts.map((s) => s.name)).catch(() => $snippets.map((s) => s.name))
+          ? sqlListScripts()
+              .then((scripts) =>
+                scripts.filter((s) => s.origin === server.id).map((s) => s.name)
+              )
+              .catch(() => $snippets.map((s) => s.name))
           : listSnippets().then((snippets) => snippets.map((s) => s.name)).catch(() => $snippets.map((s) => s.name))
       ]);
       assetRows = buildAssetRows(

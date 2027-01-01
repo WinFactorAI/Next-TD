@@ -62,10 +62,12 @@
   let loadingTable = $state<string | null>(null);
   let executing = $state(false);
   let historyOpen = $state(false);
-  // The Scripts dropdown's open state, and the name whose trash button is in
+  // The Scripts dropdown's open state, and the row whose trash button is in
   // its two-step delete confirm (a second click deletes, anything else resets).
+  // Position, not name: a mirrored set can hold the same name twice, and the
+  // armed confirm must light up only the row it belongs to.
   let scriptsOpen = $state(false);
-  let deletingScript = $state<string | null>(null);
+  let deletingScript = $state<number | null>(null);
 
   // --- Query tabs ---------------------------------------------------------------
   // One connection, many queries: each tab carries its own editor draft and
@@ -586,7 +588,7 @@
                   <p class="px-3 py-2 text-xs text-faint">{$t('sql.scriptsEmpty')}</p>
                 {:else}
                   <ul class="max-h-64 overflow-y-auto">
-                    {#each $sqlScripts as script (script.name)}
+                    {#each $sqlScripts as script, i (i)}
                       {@const origin = $apiServers.find((s) => s.id === script.origin)?.name}
                       <li class="flex items-center gap-1">
                         <button
@@ -603,7 +605,7 @@
                             <span class="block truncate text-[10px] text-faint">{origin}</span>
                           {/if}
                         </button>
-                        {#if deletingScript === script.name}
+                        {#if deletingScript === i}
                           <button
                             type="button"
                             class="shrink-0 rounded px-1.5 py-1 text-xs text-status-crit hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -617,7 +619,7 @@
                             class="shrink-0 rounded p-1 text-muted hover:text-status-crit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                             title={$t('sql.scriptsDelete')}
                             aria-label={$t('sql.scriptsDelete')}
-                            onclick={() => (deletingScript = script.name)}
+                            onclick={() => (deletingScript = i)}
                           >
                             <Icon name="trash" size={12} />
                           </button>

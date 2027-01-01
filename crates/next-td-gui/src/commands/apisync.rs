@@ -184,7 +184,16 @@ pub async fn import_api_data(
             let mut list = load_scripts().map_err(error)?;
             for dto in sql_scripts {
                 let script = db::scripts::SqlScript::from(dto);
-                match list.iter().position(|s| s.name == script.name) {
+                // Keyed by (name, origin), not name alone: an import picks
+                // items, and picking one server's command must never
+                // overwrite another server's same-named script. Same-named
+                // commands from one server collapse here still — the pick
+                // flow's contract; the dashboard sync mirrors the whole
+                // set instead (`sql_mirror_scripts`).
+                match list
+                    .iter()
+                    .position(|s| s.name == script.name && s.origin == script.origin)
+                {
                     Some(i) => {
                         list[i] = script;
                         summary.scripts_updated += 1;

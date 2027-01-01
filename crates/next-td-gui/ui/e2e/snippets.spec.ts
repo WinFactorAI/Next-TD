@@ -15,13 +15,47 @@ const SNIPPETS = [
   { name: 'restart-web', command: 'systemctl restart {{service}}', scope: 'global', params: ['service'] }
 ];
 
-async function boot(page: Page, snippetsFixture = SNIPPETS, hostsFixture = HOSTS): Promise<void> {
+// SQL scripts synced from a db-kind API server (`sqlscripts.toml`): listed on
+// the snippets screen under the server's tab, beside the snippets.
+const SCRIPTS = [
+  { name: 'purge-logs', content: 'PURGE BINARY LOGS', origin: 'srv-db' },
+  { name: 'count-orders', content: 'select count(*) from orders', origin: 'srv-db' }
+];
+
+// A db-kind server (next-dbm): its commands are SQL, never shell.
+const SERVER = {
+  id: 'srv-db',
+  name: 'nd-lab',
+  url: 'http://localhost:8088',
+  token: 'ndpat_test',
+  defaultUser: '',
+  secretKey: '',
+  kind: 'db'
+};
+
+async function boot(
+  page: Page,
+  snippetsFixture = SNIPPETS,
+  hostsFixture = HOSTS,
+  scriptsFixture: Array<Record<string, unknown>> = [],
+  server: Record<string, unknown> | null = null
+): Promise<void> {
   await page.addInitScript(
-    ({ hosts, snippets }) => {
+    ({ hosts, snippets, scripts, server }) => {
       let cbid = 0;
       const listeners: Record<string, number[]> = {};
-      const state: { snippets: Array<Record<string, unknown>> } = { snippets: [...snippets] };
+      const state: {
+        snippets: Array<Record<string, unknown>>;
+        scripts: Array<Record<string, unknown>>;
+      } = { snippets: [...snippets], scripts: scripts.map((s) => ({ ...s })) };
       const win = window as unknown as Record<string, unknown>;
+
+      // A pre-configured server rides the localStorage mirror the store
+      // reads synchronously (the canonical settings.json load needs
+      // plugin-store, absent here).
+      if (server) {
+        localStorage.setItem('next-td-api-servers', JSON.stringify([server]));
+      }
 
       function fire(event: string, payload: unknown): void {
         for (const id of listeners[event] ?? []) {
@@ -49,6 +83,12 @@ async function boot(page: Page, snippetsFixture = SNIPPETS, hostsFixture = HOSTS
             case 'delete_snippet':
               state.snippets = state.snippets.filter((x) => (x as { name: string }).name !== args.name);
               return Promise.resolve(null);
+            case 'sql_list_scripts':
+              // A fresh copy, same contract as `list_snippets` above.
+              return Promise.resolve([...state.scripts]);
+            case 'sql_delete_script':
+              state.scripts = state.scripts.filter((x) => (x as { name: string }).name !== args.name);
+              return Promise.resolve(null);
             case 'execute_snippet': {
               const { snippetName, hostNames } = args as { snippetName: string; hostNames: string[] };
               setTimeout(() => {
@@ -74,7 +114,7 @@ async function boot(page: Page, snippetsFixture = SNIPPETS, hostsFixture = HOSTS
         }
       };
     },
-    { hosts: hostsFixture, snippets: snippetsFixture }
+    { hosts: hostsFixture, snippets: snippetsFixture, scripts: scriptsFixture, server }
   );
   await page.goto('/');
   // The status-bar total confirms the app booted and `list_hosts` resolved.
@@ -198,4 +238,92 @@ test('lists a shared host name once in the runner, as the host a run uses', asyn
   await web.click();
   await expect(web).toHaveAttribute('aria-checked', 'true');
   await expect(runner.getByText('Run on 1 of 2')).toBeVisible();
+});
+
+// SQL scripts a db server synced (`sqlscripts.toml`): they list beside the
+// snippets, under the same server tabs and the same search box. SQL is for
+// the query draft, not the SSH runner — copy is the action, never run.
+test.describe('synced SQL scripts on the snippets screen', () => {
+  test('list under the server\'s tab, in All, and not in Local', async ({ page }) => {
+    await boot(page, SNIPPETS, HOSTS, SCRIPTS, SERVER);
+
+    // All: snippets and scripts both list, each script row badged SQL (the
+    // sidebar's own SQL nav button is not a chip — assert inside the rows).
+    await expect(page.getByText('uptime', { exact: true })).toBeVisible();
+    const purgeRow = page.locator('li').filter({ hasText: 'PURGE BINARY LOGS' });
+    const countRow = page.locator('li').filter({ hasText: 'select count(*) from orders' });
+    await expect(purgeRow.getByText('SQL', { exact: true })).toBeVisible();
+    await expect(countRow.getByText('SQL', { exact: true })).toBeVisible();
+
+    // The server tab keeps only its own scripts.
+    await page.getByRole('tab', { name: 'nd-lab' }).click();
+    await expect(page.getByText('PURGE BINARY LOGS')).toBeVisible();
+    await expect(page.getByText('uptime', { exact: true })).toHaveCount(0);
+
+    // Local keeps only what no server imported.
+    await page.getByRole('tab', { name: 'Local' }).click();
+    await expect(page.getByText('uptime', { exact: true })).toBeVisible();
+    await expect(page.getByText('PURGE BINARY LOGS')).toHaveCount(0);
+  });
+
+  test('the search box filters SQL scripts too', async ({ page }) => {
+    await boot(page, SNIPPETS, HOSTS, SCRIPTS, SERVER);
+    await page.getByRole('tab', { name: 'nd-lab' }).click();
+
+    await page.getByLabel('Search snippets…').fill('orders');
+    await expect(page.getByText('select count(*) from orders')).toBeVisible();
+    await expect(page.getByText('PURGE BINARY LOGS')).toHaveCount(0);
+  });
+
+  test('a server tab with nothing synced shows the sync hint', async ({ page }) => {
+    const empty = { ...SERVER, id: 'srv-empty', name: 'empty-lab' };
+    await boot(page, SNIPPETS, HOSTS, [], empty);
+
+    await page.getByRole('tab', { name: 'empty-lab' }).click();
+    await expect(page.getByText('Nothing synced from this server yet')).toBeVisible();
+  });
+
+  test.describe('clipboard granted', () => {
+    test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+    test('copies a script\'s SQL to the clipboard, flashing the button', async ({ page }) => {
+      await boot(page, SNIPPETS, HOSTS, SCRIPTS, SERVER);
+      await page.getByRole('tab', { name: 'nd-lab' }).click();
+
+      const copy = page.getByRole('button', { name: 'Copy purge-logs SQL' });
+      await copy.click();
+      // The button reports success for a beat, then reverts. (The icon's
+      // markup leaves a leading space — normalize the edges, not just match.)
+      await expect(copy).toHaveText(/Copied/);
+      await expect(copy).toHaveText(/^\s*Copy\s*$/);
+      // And the SQL itself is on the clipboard.
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('PURGE BINARY LOGS');
+    });
+  });
+
+  test('deletes a SQL script after confirmation, naming sqlscripts.toml', async ({ page }) => {
+    await boot(page, SNIPPETS, HOSTS, SCRIPTS, SERVER);
+    await page.getByRole('tab', { name: 'nd-lab' }).click();
+
+    await page.getByRole('button', { name: 'Delete SQL script purge-logs' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete SQL script' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText('sqlscripts.toml')).toBeVisible();
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+
+    await expect(page.getByText('PURGE BINARY LOGS')).toHaveCount(0);
+    await expect(page.getByText('select count(*) from orders')).toBeVisible();
+  });
+
+  test('same-named scripts list as separate rows (the mirror keeps them)', async ({ page }) => {
+    // The cloud seed really does carry one name twice with different SQL; a
+    // name-keyed each would throw each_key_duplicate and blank the screen.
+    await boot(page, SNIPPETS, HOSTS, [
+      { name: '查询所有客户信息', content: 'select * from customers;', origin: 'srv-db' },
+      { name: '查询所有客户信息', content: 'select * from adm.sys_dept;', origin: 'srv-db' }
+    ], SERVER);
+    await page.getByRole('tab', { name: 'nd-lab' }).click();
+    await expect(page.getByText('select * from customers;')).toBeVisible();
+    await expect(page.getByText('select * from adm.sys_dept;')).toBeVisible();
+  });
 });

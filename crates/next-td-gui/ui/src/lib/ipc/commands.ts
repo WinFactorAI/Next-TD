@@ -23,6 +23,7 @@ import type {
   SqlConnectionInputDto,
   SqlResultDto,
   SqlScriptDto,
+  SqlSyncCountsDto,
   SqlTableDto,
   TerminalBytes,
   TraySupportDto,
@@ -548,4 +549,19 @@ export async function sqlSaveScript(script: SqlScriptDto): Promise<void> {
 export async function sqlDeleteScript(name: string): Promise<void> {
   const res = await commands.sqlDeleteScript(name);
   if (res.status === 'error') throw new Error(res.error.message);
+}
+
+/** Mirror one API server's whole script set: the local entries attributed to
+ *  `origin` become exactly `scripts` — the server's current list, whole.
+ *  Additions land, edits update in place, server-side deletions drop out
+ *  here; other origins and hand-written (origin-less) scripts are untouched.
+ *  The dashboard sync's contract — the import dialog's pick cargo is the
+ *  non-removing twin. */
+export async function sqlMirrorScripts(
+  origin: string,
+  scripts: SqlScriptDto[]
+): Promise<SqlSyncCountsDto> {
+  const res = await commands.sqlMirrorScripts(origin, scripts);
+  if (res.status === 'error') throw new Error(res.error.message);
+  return res.data;
 }

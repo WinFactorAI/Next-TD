@@ -44,4 +44,5 @@ export type IconName =
   | 'panel-bottom'
   | 'swap'
   | 'compare'
+  | 'copy'
   | 'database';

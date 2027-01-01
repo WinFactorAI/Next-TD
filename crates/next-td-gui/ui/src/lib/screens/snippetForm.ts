@@ -3,7 +3,7 @@
 // validation mirrors the TUI's `SnippetForm::to_snippet` so both frontends produce
 // the same `snippets.toml` shape.
 
-import type { SnippetDto, SnippetScopeDto } from '$lib/bindings';
+import type { SnippetDto, SnippetScopeDto, SqlScriptDto } from '$lib/bindings';
 import { LOCAL_TAB } from '$lib/stores/serverTabs';
 import type { FormError } from './hostForm';
 
@@ -90,16 +90,28 @@ export function filterSnippets(list: SnippetDto[], query: string): SnippetDto[] 
   );
 }
 
-/** Keep only one API-server tab's snippets: '' keeps everything, LOCAL_TAB
- *  keeps what no configured server imported, an id keeps that server's. */
-export function filterByOrigin(
-  list: SnippetDto[],
+/** Keep only one API-server tab's rows: '' keeps everything, LOCAL_TAB
+ *  keeps what no configured server imported, an id keeps that server's.
+ *  Snippets and SQL scripts ride it alike — only `origin` decides. */
+export function filterByOrigin<T extends { origin?: string | null }>(
+  list: T[],
   tab: string,
   serverIds: readonly string[]
-): SnippetDto[] {
+): T[] {
   if (!tab) return list;
   if (tab === LOCAL_TAB) {
     return list.filter((s) => !s.origin || !serverIds.includes(s.origin));
   }
   return list.filter((s) => s.origin === tab);
+}
+
+/** The SQL-script twin of {@link filterSnippets}: a case-insensitive substring
+ *  filter over name / content (scripts carry no tags). An empty query keeps
+ *  everything; order is preserved. */
+export function filterSqlScripts(list: SqlScriptDto[], query: string): SqlScriptDto[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(
+    (s) => s.name.toLowerCase().includes(q) || s.content.toLowerCase().includes(q)
+  );
 }

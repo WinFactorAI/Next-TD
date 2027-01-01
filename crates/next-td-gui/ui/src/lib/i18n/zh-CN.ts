@@ -261,6 +261,15 @@ export default <Record<keyof typeof en, string>>{
   'snippets.deleteConfirm.post': '中移除。',
   'snippets.duplicate': '名为“{name}”的代码片段已存在',
 
+  // ---- 同步来的 SQL 脚本（db 类服务器的指令，与代码片段同页列出）----
+  'snippets.sqlChip': 'SQL',
+  'snippets.emptyServer.hint': '该服务器还没有同步的代码片段或 SQL 脚本——在仪表盘点“同步”拉取。',
+  'snippets.copy': '复制',
+  'snippets.copied': '已复制',
+  'snippets.copyAria': '复制 {name} 的 SQL',
+  'snippets.deleteScriptTitle': '删除 SQL 脚本',
+  'snippets.deleteScriptAria': '删除 SQL 脚本 {name}',
+
   // ---- 代码片段编辑器 ----
   'snippetEditor.newTitle': '新建代码片段',
   'snippetEditor.editTitle': '编辑代码片段',
@@ -572,6 +581,7 @@ export default <Record<keyof typeof en, string>>{
   'apiSync.done.summary': '新增主机 {hostsAdded} 台、更新 {hostsUpdated} 台 · 新增代码片段 {snippetsAdded} 条、更新 {snippetsUpdated} 条',
   'apiSync.done.dbs': '新增数据库连接 {added} 个、更新 {updated} 个',
   'apiSync.done.scripts': '新增 SQL 脚本 {added} 条、更新 {updated} 条',
+  'apiSync.done.scriptsRemoved': '移除 {count} 条',
   'apiSync.done.failed': '同步失败：{list}',
   'apiSync.asSqlScripts': '导入为 SQL 脚本（查询窗口）',
 

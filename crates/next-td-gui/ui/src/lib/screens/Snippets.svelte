@@ -3,16 +3,31 @@
   // add/edit/delete (round-tripping through `snippets.toml`), and run them on one or
   // more hosts with per-host results. CRUD orchestration refreshes the store from
   // disk after every mutation so it never drifts. Colour is reserved for state.
+  // Synced SQL scripts (a db server's commands, `sqlscripts.toml`) list beside the
+  // snippets under the same tabs: same server, same search box.
   import { onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import type { SnippetDto } from '$lib/bindings';
+  import type { SnippetDto, SqlScriptDto } from '$lib/bindings';
   import { Surface, Chip, Icon, Button } from '$lib/theme';
-  import { listSnippets, saveSnippet, deleteSnippet, executeSnippet } from '$lib/ipc/commands';
+  import {
+    listSnippets,
+    saveSnippet,
+    deleteSnippet,
+    executeSnippet,
+    sqlDeleteScript
+  } from '$lib/ipc/commands';
   import { snippets, beginRun, failPendingRun } from '$lib/stores/snippets';
+  import { sqlScripts, refreshSqlScripts } from '$lib/stores/sqlScripts';
   import { apiServers } from '$lib/stores/apiServers';
   import { serverTabs, LOCAL_TAB } from '$lib/stores/serverTabs';
   import { lastError } from '$lib/stores/notifications';
-  import { filterSnippets, filterByOrigin, emptyForm, formFromSnippet } from './snippetForm';
+  import {
+    filterSnippets,
+    filterSqlScripts,
+    filterByOrigin,
+    emptyForm,
+    formFromSnippet
+  } from './snippetForm';
   import SnippetEditor from './SnippetEditor.svelte';
   import SnippetRunner from './SnippetRunner.svelte';
   import SnippetResults from './SnippetResults.svelte';
@@ -23,7 +38,8 @@
     | { kind: 'add' }
     | { kind: 'edit'; snippet: SnippetDto }
     | { kind: 'run'; snippet: SnippetDto }
-    | { kind: 'delete'; snippet: SnippetDto };
+    | { kind: 'delete'; snippet: SnippetDto }
+    | { kind: 'delete-script'; script: SqlScriptDto };
 
   let query = $state('');
   let dialog = $state<Dialog | null>(null);
@@ -40,12 +56,24 @@
   const filtered = $derived(
     filterSnippets(filterByOrigin($snippets, activeTab, serverIds), query)
   );
+  // The db-server twin of `filtered`: that tab's SQL scripts ride the same
+  // origin filter and the same search box.
+  const scriptRows = $derived(
+    filterSqlScripts(filterByOrigin($sqlScripts, activeTab, serverIds), query)
+  );
 
   const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
   async function refresh(): Promise<void> {
     try {
       snippets.set(await listSnippets());
+    } catch (e) {
+      lastError.set(message(e));
+    }
+    // Scripts fail on their own: one store's load error must not cost the
+    // other its list.
+    try {
+      await refreshSqlScripts();
     } catch (e) {
       lastError.set(message(e));
     }
@@ -77,6 +105,39 @@
       lastError.set(message(e));
     }
     dialog = null;
+  }
+
+  async function confirmDeleteScript(name: string): Promise<void> {
+    try {
+      await sqlDeleteScript(name);
+      await refreshSqlScripts();
+    } catch (e) {
+      lastError.set(message(e));
+    }
+    dialog = null;
+  }
+
+  // The copy button's success flash — the same affordance level as SqlResults'
+  // cell copy: report for a beat, and a failure surfaces through the status
+  // toast instead of dying silently.
+  let copiedScript = $state<string | null>(null);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function copyScript(script: SqlScriptDto): void {
+    navigator.clipboard
+      .writeText(script.content)
+      .then(() => {
+        copiedScript = script.name;
+        if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => (copiedScript = null), 1200);
+      })
+      .catch((err) =>
+        lastError.set(
+          translate('sql.copyFailed', {
+            reason: err instanceof Error ? err.message : String(err)
+          })
+        )
+      );
   }
 
   async function execute(
@@ -172,15 +233,17 @@
     </div>
   {/if}
 
-  {#if filtered.length === 0}
+  {#if filtered.length === 0 && scriptRows.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-      {#if $snippets.length === 0}
+      {#if $snippets.length === 0 && $sqlScripts.length === 0}
         <p class="font-medium">{$t('snippets.empty.title')}</p>
         <p class="text-sm text-muted">{$t('snippets.empty.hint')}</p>
         <button type="button" class="{pill} mt-2" onclick={() => (dialog = { kind: 'add' })}>
           <Icon name="plus" size={13} />
           {$t('snippets.new')}
         </button>
+      {:else if query.trim() === '' && serverIds.includes(activeTab)}
+        <p class="text-sm text-muted">{$t('snippets.emptyServer.hint')}</p>
       {:else}
         <p class="text-sm text-muted">{$t('snippets.noMatch', { query })}</p>
       {/if}
@@ -241,6 +304,50 @@
           </Surface>
         </li>
       {/each}
+      {#each scriptRows as script, i (`q-${i}`)}
+        {@const serverName = $apiServers.find((s) => s.id === script.origin)?.name}
+        <li>
+          <Surface class="flex items-center gap-4 p-4">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="truncate font-medium" title={script.name}>{script.name}</span>
+                <Chip>{$t('snippets.sqlChip')}</Chip>
+                {#if serverName}
+                  <!-- The importing server, the same faint attribution the query
+                       window's script dropdown shows. -->
+                  <span class="text-xs text-faint">{serverName}</span>
+                {/if}
+              </div>
+              <div class="mt-1 truncate font-mono text-xs text-muted" title={script.content}>
+                {script.content}
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <!-- SQL is for the query draft, not the SSH runner: copy is the
+                   action, there is no run/edit. -->
+              <button
+                type="button"
+                class={pill}
+                title={$t('snippets.copyAria', { name: script.name })}
+                aria-label={$t('snippets.copyAria', { name: script.name })}
+                onclick={() => copyScript(script)}
+              >
+                <Icon name={copiedScript === script.name ? 'check' : 'copy'} size={12} />
+                {copiedScript === script.name ? $t('snippets.copied') : $t('snippets.copy')}
+              </button>
+              <button
+                type="button"
+                class={iconBtn}
+                title={$t('snippets.deleteScriptAria', { name: script.name })}
+                aria-label={$t('snippets.deleteScriptAria', { name: script.name })}
+                onclick={() => (dialog = { kind: 'delete-script', script })}
+              >
+                <Icon name="trash" size={15} />
+              </button>
+            </div>
+          </Surface>
+        </li>
+      {/each}
     </ul>
   {/if}
 </section>
@@ -278,6 +385,24 @@
       <div class="flex justify-end gap-2 pt-1">
         <Button variant="ghost" onclick={() => (dialog = null)}>{$t('common.cancel')}</Button>
         <Button variant="primary" onclick={() => confirmDelete(snippet.name)}>
+          {$t('common.delete')}
+        </Button>
+      </div>
+    </div>
+  </Modal>
+{:else if dialog?.kind === 'delete-script'}
+  {@const script = dialog.script}
+  <!-- Same sentence as the snippet delete, naming the other file. -->
+  <Modal label={$t('snippets.deleteScriptTitle')} onClose={() => (dialog = null)}>
+    <div class="space-y-3 px-5 py-4">
+      <h2 class="text-sm font-semibold">{$t('snippets.deleteScriptTitle')}</h2>
+      <p class="text-sm text-muted">
+        {$t('snippets.deleteConfirm.pre', { name: script.name })}
+        <span class="font-mono">sqlscripts.toml</span>{$t('snippets.deleteConfirm.post')}
+      </p>
+      <div class="flex justify-end gap-2 pt-1">
+        <Button variant="ghost" onclick={() => (dialog = null)}>{$t('common.cancel')}</Button>
+        <Button variant="primary" onclick={() => confirmDeleteScript(script.name)}>
           {$t('common.delete')}
         </Button>
       </div>

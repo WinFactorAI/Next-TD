@@ -313,9 +313,11 @@ describe('full-sync payloads (dashboard sync button)', () => {
     expect(inputs.map((h) => h.name)).toEqual(['web']);
   });
 
-  it('a db server syncs every command as a by-name script cargo', () => {
+  it('a db server\'s whole command list rides the mirror as attributed scripts', () => {
     // The db-server twin of the snippet sync: SQL text, attributed, nothing
-    // global-scope or host-scoped riding along.
+    // global-scope or host-scoped riding along. The dashboard sync hands
+    // this whole list to `sql_mirror_scripts` — the library replaces that
+    // server's set wholesale, same-named rows included.
     expect(syncSqlScripts([command('查表', 'SELECT 1'), command('清理', 'TRUNCATE t')], 'srv1')).toEqual([
       { name: '查表', content: 'SELECT 1', origin: 'srv1' },
       { name: '清理', content: 'TRUNCATE t', origin: 'srv1' }

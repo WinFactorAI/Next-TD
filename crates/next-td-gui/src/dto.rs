@@ -1011,9 +1011,36 @@ pub struct ImportSummaryDto {
     pub dbs_updated: u32,
     /// SQL scripts imported from a database-kind server's commands
     /// (`/api/v1/my-commands`): the db-server twin of the snippet cargo,
-    /// upserted by name into `sqlscripts.toml` the way snippets are.
+    /// upserted by (name, origin) into `sqlscripts.toml` — an import picks
+    /// items, it never removes. The dashboard sync mirrors the whole
+    /// per-origin set instead (`sql_mirror_scripts`), folding its counts
+    /// here too.
     pub scripts_added: u32,
     pub scripts_updated: u32,
+    /// Rows the mirror pass dropped because the server no longer holds their
+    /// names. Always 0 for an import (picking never removes); the dashboard
+    /// sync's mirror reports what fell away.
+    pub scripts_removed: u32,
+}
+
+/// What one mirror pass over a server's script set changed — the wire form of
+/// the library's `SqlSyncCounts` for `sql_mirror_scripts`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlSyncCountsDto {
+    pub added: u32,
+    pub updated: u32,
+    pub removed: u32,
+}
+
+impl From<crate::db::scripts::SqlSyncCounts> for SqlSyncCountsDto {
+    fn from(counts: crate::db::scripts::SqlSyncCounts) -> Self {
+        Self {
+            added: counts.added,
+            updated: counts.updated,
+            removed: counts.removed,
+        }
+    }
 }
 
 impl From<next_td_core::assets_api::ApiPing> for ApiPingDto {

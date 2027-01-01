@@ -271,6 +271,16 @@ export default {
   'snippets.deleteConfirm.post': '.',
   'snippets.duplicate': 'A snippet named "{name}" already exists',
 
+  // ---- Synced SQL scripts (a db server's commands, listed beside snippets) ----
+  'snippets.sqlChip': 'SQL',
+  'snippets.emptyServer.hint':
+    'Nothing synced from this server yet — run sync on the dashboard to pull its snippets and SQL scripts.',
+  'snippets.copy': 'Copy',
+  'snippets.copied': 'Copied',
+  'snippets.copyAria': 'Copy {name} SQL',
+  'snippets.deleteScriptTitle': 'Delete SQL script',
+  'snippets.deleteScriptAria': 'Delete SQL script {name}',
+
   // ---- Snippet editor ----
   'snippetEditor.newTitle': 'New snippet',
   'snippetEditor.editTitle': 'Edit snippet',
@@ -590,6 +600,7 @@ export default {
   'apiSync.done.summary': '{hostsAdded} host(s) added, {hostsUpdated} updated · {snippetsAdded} snippet(s) added, {snippetsUpdated} updated',
   'apiSync.done.dbs': '{added} database connection(s) added, {updated} updated',
   'apiSync.done.scripts': '{added} SQL script(s) added, {updated} updated',
+  'apiSync.done.scriptsRemoved': '{count} removed',
   'apiSync.done.failed': 'Failed: {list}',
   'apiSync.asSqlScripts': 'imports as SQL scripts (query window)',
 

@@ -52,6 +52,24 @@ const SERVER = { id: 'srv-1', name: 'ops-bastion', url: 'http://localhost:8088',
 // A second, unreachable server for the multi-server sync tests.
 const SERVER2 = { id: 'srv-2', name: 'backup-lab', url: 'http://localhost:9999', token: 'ntpat_dead', defaultUser: '' };
 
+// A db-kind server (next-dbm): its commands are SQL scripts for the query
+// window's library, and the dashboard sync mirrors that library whole —
+// same-named commands as separate rows, server-side deletions propagated.
+const DB_SERVER = { id: 'srv-db', name: 'nd-lab', url: 'http://localhost:8088', token: 'ndpat_test', defaultUser: '', secretKey: '', kind: 'db' };
+
+// The db server's command list: one same-named pair (the cloud seed really
+// carries those), so the mirror's no-collapse behavior is observable.
+const DB_COMMANDS = {
+  total: 4,
+  skipped: 0,
+  items: [
+    { name: '清理mysql日志7天', content: 'PURGE BINARY LOGS BEFORE DATE_SUB(NOW(), INTERVAL 7 DAY);' },
+    { name: '查询所有客户信息', content: 'select * from customers;' },
+    { name: '查询所有客户信息', content: 'select * from adm.sys_dept;' },
+    { name: 'mysql创建表', content: 'create table abc' }
+  ]
+};
+
 interface Call {
   cmd: string;
   args: Record<string, unknown>;
@@ -65,18 +83,33 @@ async function boot(
     importFails?: boolean;
     secondServer?: boolean;
     deadServer?: string;
+    dbServer?: boolean;
+    commands?: { total: number; skipped: number; items: Array<Record<string, unknown>> };
   } = {}
 ): Promise<void> {
   await page.addInitScript(
-    ({ hosts, snippets, assets, commands, server, server2, pingFails, importFails, secondServer, deadServer }) => {
+    ({ hosts, snippets, assets, commands, server, server2, pingFails, importFails, secondServer, deadServer, dbServer }) => {
       let cbid = 0;
       const listeners: Record<string, number[]> = {};
       const state = {
         hosts: hosts.map((h: Record<string, unknown>) => ({ ...h })),
-        snippets: snippets.map((s: Record<string, unknown>) => ({ ...s }))
+        snippets: snippets.map((s: Record<string, unknown>) => ({ ...s })),
+        commands: {
+          total: commands.total,
+          skipped: commands.skipped,
+          items: commands.items.map((c: Record<string, unknown>) => ({ ...c }))
+        },
+        // The mirrored script library (`sqlscripts.toml`'s twin): filled by
+        // `sql_mirror_scripts`, read back by `sql_list_scripts`.
+        scripts: [] as Array<Record<string, unknown>>
       };
       const win = window as unknown as Record<string, unknown>;
       win.__calls = [] as { cmd: string; args: Record<string, unknown> }[];
+      // Lets a test change what the server's command list holds between two
+      // syncs (the delete-propagation flow), from outside the stub.
+      win.__setCommands = (next: Array<Record<string, unknown>>) => {
+        state.commands = { total: next.length, skipped: 0, items: next.map((c) => ({ ...c })) };
+      };
 
       function fire(event: string, payload: unknown): void {
         for (const id of listeners[event] ?? []) {
@@ -87,10 +120,10 @@ async function boot(
 
       // A pre-configured server rides the localStorage mirror the store reads
       // synchronously; the canonical settings.json load needs plugin-store.
-      if (server) {
+      if (server || dbServer) {
         localStorage.setItem(
           'next-td-api-servers',
-          JSON.stringify(secondServer ? [server2, server] : [server])
+          JSON.stringify(dbServer ? [dbServer] : secondServer ? [server2, server] : [server])
         );
       }
 
@@ -130,11 +163,48 @@ async function boot(
             case 'fetch_api_commands':
               if (deadServer && args.url === deadServer)
                 return Promise.reject({ message: 'connection refused (os error 61)' });
+              // `state.commands`, not the fixture: a test can rewrite the
+              // server's list between two syncs (`__setCommands`).
               return Promise.resolve({
-                total: commands.total,
-                skipped: commands.skipped,
-                items: commands.items.map((c: Record<string, unknown>) => ({ ...c }))
+                total: state.commands.total,
+                skipped: state.commands.skipped,
+                items: state.commands.items.map((c: Record<string, unknown>) => ({ ...c }))
               });
+            case 'sql_list_scripts':
+              // A fresh copy, as the real command (a freshly collected Vec) does.
+              return Promise.resolve([...state.scripts]);
+            case 'sql_mirror_scripts': {
+              // The mirror: every local entry attributed to `origin` becomes
+              // exactly the incoming set — same counting as the Rust side
+              // (per incoming row, name-based) so the status line holds.
+              const origin = args.origin as string;
+              const old = state.scripts.filter(
+                (s: Record<string, unknown>) => s.origin === origin
+              );
+              const oldNames = new Set(old.map((s: Record<string, unknown>) => s.name));
+              const incoming = ((args.scripts ?? []) as Array<Record<string, unknown>>).map((s) => ({
+                ...s,
+                origin
+              }));
+              const names = new Set(incoming.map((s: Record<string, unknown>) => s.name));
+              let added = 0;
+              let updated = 0;
+              for (const s of incoming) {
+                if (oldNames.has(s.name)) updated++;
+                else added++;
+              }
+              const removed = old.filter(
+                (s: Record<string, unknown>) => !names.has(s.name)
+              ).length;
+              state.scripts = [
+                ...state.scripts.filter((s: Record<string, unknown>) => s.origin !== origin),
+                ...incoming
+              ];
+              return Promise.resolve({ added, updated, removed });
+            }
+            case 'sql_list_connections':
+              // runSync's post-import refresh walks every connection list.
+              return Promise.resolve([]);
             case 'import_api_data': {
               if (importFails) return Promise.reject({ message: 'Failed to parse hosts.toml' });
               // Mirror the real upsert-by-name semantics so added/updated and
@@ -189,13 +259,14 @@ async function boot(
       hosts: HOSTS,
       snippets: SNIPPETS,
       assets: ASSETS,
-      commands: COMMANDS,
+      commands: opts.commands ?? (opts.dbServer ? DB_COMMANDS : COMMANDS),
       server: opts.seedServer ? SERVER : null,
       server2: SERVER2,
       pingFails: opts.pingFails ?? false,
       importFails: opts.importFails ?? false,
       secondServer: opts.secondServer ?? false,
-      deadServer: opts.deadServer ?? null
+      deadServer: opts.deadServer ?? null,
+      dbServer: opts.dbServer ? DB_SERVER : null
     }
   );
   await page.goto('/');
@@ -441,6 +512,51 @@ test('one dead server does not stop the sync of the servers after it', async ({ 
   expect(imports).toHaveLength(1);
   // The refreshed list still lands through the hosts-loaded path.
   await expect(page.getByText('2 hosts', { exact: true })).toBeVisible();
+});
+
+test('a db server\'s sync mirrors its whole script library, deletions included', async ({ page }) => {
+  await boot(page, { dbServer: true });
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+
+  // First sync: every command crosses into the mirror — the same-named
+  // pair as two rows, not collapsed the way a name-keyed upsert would.
+  await page.getByRole('button', { name: 'Sync from API server' }).click();
+  const status = page.getByRole('status');
+  await expect(status.getByText('4 SQL script(s) added, 0 updated')).toBeVisible();
+  const mirrors = await calls(page, 'sql_mirror_scripts');
+  expect(mirrors).toHaveLength(1);
+  const mirror = mirrors[0].args as { origin: string; scripts: Array<Record<string, unknown>> };
+  expect(mirror.origin).toBe('srv-db');
+  expect(mirror.scripts.filter((s) => s.name === '查询所有客户信息')).toHaveLength(2);
+
+  // The mirrored library shows on the snippets screen under the server's tab.
+  await page.getByRole('button', { name: 'Snippets', exact: true }).click();
+  await page.getByRole('tab', { name: 'nd-lab' }).click();
+  await expect(page.getByText('select * from customers;')).toBeVisible();
+  await expect(page.getByText('select * from adm.sys_dept;')).toBeVisible();
+  await expect(page.getByText('create table abc')).toBeVisible();
+
+  // A server-side delete mirrors away on the next sync: with the pair gone
+  // from the server, both rows drop here — counted, not silently.
+  await page.evaluate(
+    (next) => {
+      const win = window as unknown as { __setCommands: (n: Array<Record<string, unknown>>) => void };
+      win.__setCommands(next);
+    },
+    [
+      { name: '清理mysql日志7天', content: 'PURGE BINARY LOGS BEFORE DATE_SUB(NOW(), INTERVAL 7 DAY);' },
+      { name: 'mysql创建表', content: 'create table abc' }
+    ]
+  );
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Sync from API server' }).click();
+  await expect(status.getByText('0 SQL script(s) added, 2 updated')).toBeVisible();
+  await expect(status.getByText('2 removed')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Snippets', exact: true }).click();
+  await expect(page.getByText('select * from customers;')).toHaveCount(0);
+  await expect(page.getByText('select * from adm.sys_dept;')).toHaveCount(0);
+  await expect(page.getByText('create table abc')).toBeVisible();
 });
 
 test('no API servers configured, no sync button', async ({ page }) => {

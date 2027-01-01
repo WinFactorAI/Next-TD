@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { SnippetDto } from '$lib/bindings';
+import type { SnippetDto, SqlScriptDto } from '$lib/bindings';
 import {
   declaredParams,
   emptyForm,
   filterSnippets,
+  filterSqlScripts,
   filterByOrigin,
   formFromSnippet,
   formToSnippet,
@@ -17,6 +18,10 @@ function fields(partial: Partial<SnippetFormFields>): SnippetFormFields {
 
 function snippet(partial: Partial<SnippetDto>): SnippetDto {
   return { name: 'n', command: 'ls', scope: 'global', ...partial };
+}
+
+function script(partial: Partial<SqlScriptDto>): SqlScriptDto {
+  return { name: 's', content: 'SELECT 1', ...partial };
 }
 
 describe('formToSnippet — mirrors the TUI to_snippet', () => {
@@ -135,5 +140,57 @@ describe('filterByOrigin — one API-server tab per screen', () => {
 
   it('Local holds the not-imported and a deleted server\'s imports', () => {
     expect(names(LOCAL_TAB)).toEqual(['handmade', 'orphan']);
+  });
+});
+
+describe('filterSqlScripts — the SQL-script twin of filterSnippets', () => {
+  const list: SqlScriptDto[] = [
+    script({ name: 'purge-logs', content: 'PURGE BINARY LOGS' }),
+    script({ name: 'count', content: 'select count(*) from orders', origin: 'srv-a' }),
+    script({ name: 'ddl', content: 'create table abc', origin: 'srv-b' })
+  ];
+
+  it('returns everything for an empty query, order preserved', () => {
+    expect(filterSqlScripts(list, '').map((s) => s.name)).toEqual(['purge-logs', 'count', 'ddl']);
+  });
+
+  it('matches on name', () => {
+    expect(filterSqlScripts(list, 'purge').map((s) => s.name)).toEqual(['purge-logs']);
+  });
+
+  it('matches on content', () => {
+    expect(filterSqlScripts(list, 'orders').map((s) => s.name)).toEqual(['count']);
+  });
+
+  it('is case-insensitive', () => {
+    expect(filterSqlScripts(list, 'CREATE').map((s) => s.name)).toEqual(['ddl']);
+  });
+
+  it('returns nothing when there is no match', () => {
+    expect(filterSqlScripts(list, 'zzz')).toEqual([]);
+  });
+});
+
+describe('filterByOrigin — SQL scripts ride the same tabs', () => {
+  const list: SqlScriptDto[] = [
+    script({ name: 'purge-logs', origin: 'srv-a' }),
+    script({ name: 'ddl', origin: 'srv-b' }),
+    // Synced from a server since deleted from the settings.
+    script({ name: 'orphan', origin: 'srv-gone' })
+  ];
+  const ids = ['srv-a', 'srv-b'];
+  const names = (tab: string) => filterByOrigin(list, tab, ids).map((s) => s.name);
+
+  it('keeps everything on the All tab', () => {
+    expect(filterByOrigin(list, '', ids)).toHaveLength(3);
+  });
+
+  it('keeps one db server\'s scripts on its tab', () => {
+    expect(names('srv-a')).toEqual(['purge-logs']);
+    expect(names('srv-b')).toEqual(['ddl']);
+  });
+
+  it('Local holds a deleted server\'s scripts', () => {
+    expect(names(LOCAL_TAB)).toEqual(['orphan']);
   });
 });
