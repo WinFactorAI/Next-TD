@@ -746,6 +746,8 @@ export default {
   'sql.historyEmpty': 'Nothing run yet',
   'sql.clearHistory': 'Clear history',
   'sql.scripts': 'Scripts',
+  'sql.scriptsSearch': 'Search scripts…',
+  'sql.scriptsNoMatch': 'No scripts match “{query}”.',
   'sql.scriptsEmpty': 'No scripts yet — sync a database server to import its commands as SQL scripts',
   'sql.scriptsDelete': 'Delete this script',
   'sql.scriptsDeleteConfirm': 'Delete?',

@@ -727,6 +727,8 @@ export default <Record<keyof typeof en, string>>{
   'sql.historyEmpty': '还没有执行记录',
   'sql.clearHistory': '清空历史',
   'sql.scripts': '脚本',
+  'sql.scriptsSearch': '搜索脚本…',
+  'sql.scriptsNoMatch': '没有匹配“{query}”的脚本。',
   'sql.scriptsEmpty': '暂无脚本——同步一台数据库服务器，把它的指令导入为 SQL 脚本',
   'sql.scriptsDelete': '删除该脚本',
   'sql.scriptsDeleteConfirm': '删除？',

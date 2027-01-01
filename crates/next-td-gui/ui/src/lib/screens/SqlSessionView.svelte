@@ -35,6 +35,7 @@
   } from '$lib/ipc/commands';
   import type { SqlConnectionDto, SqlColumnDto, SqlTableDto } from '$lib/bindings';
   import { splitSqlStatements } from './sqlStatementSplit';
+  import { filterSqlScripts } from './snippetForm';
   import SqlExplorer from './SqlExplorer.svelte';
   import SqlResults from './SqlResults.svelte';
 
@@ -68,6 +69,16 @@
   // armed confirm must light up only the row it belongs to.
   let scriptsOpen = $state(false);
   let deletingScript = $state<number | null>(null);
+  // The dropdown's search box: name and SQL text, the snippets screen's
+  // twin — the same filter, the same empty-query-keeps-everything contract.
+  let scriptQuery = $state('');
+  const shownScripts = $derived(filterSqlScripts($sqlScripts, scriptQuery));
+
+  // Takes focus when the dropdown opens, so the search is typeable at once —
+  // the SnippetRunner's autofocus pattern, on a dropdown instead of a modal.
+  function focusOnMount(node: HTMLInputElement): void {
+    node.focus();
+  }
 
   // --- Query tabs ---------------------------------------------------------------
   // One connection, many queries: each tab carries its own editor draft and
@@ -575,6 +586,8 @@
               class={toolBtn}
               title={$t('sql.scripts')}
               onclick={() => {
+                // A fresh search box every time the dropdown opens.
+                scriptQuery = '';
                 scriptsOpen = !scriptsOpen;
                 historyOpen = false;
               }}
@@ -583,12 +596,24 @@
               {$t('sql.scripts')}
             </button>
             {#if scriptsOpen}
-              <div class="absolute right-0 top-full z-20 mt-1 w-80 rounded-lg border border-default bg-surface p-1 shadow-soft">
+              <div class="absolute right-0 top-full z-20 mt-1 w-96 rounded-lg border border-default bg-surface p-1 shadow-soft">
                 {#if $sqlScripts.length === 0}
                   <p class="px-3 py-2 text-xs text-faint">{$t('sql.scriptsEmpty')}</p>
                 {:else}
+                  <input
+                    use:focusOnMount
+                    bind:value={scriptQuery}
+                    class="mb-1 w-full rounded-lg bg-surface-inset px-3 py-2 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-focus placeholder:text-faint"
+                    placeholder={$t('sql.scriptsSearch')}
+                    aria-label={$t('sql.scriptsSearch')}
+                  />
+                  {#if shownScripts.length === 0}
+                    <p class="px-3 py-2 text-xs text-faint">
+                      {$t('sql.scriptsNoMatch', { query: scriptQuery })}
+                    </p>
+                  {:else}
                   <ul class="max-h-64 overflow-y-auto">
-                    {#each $sqlScripts as script, i (i)}
+                    {#each shownScripts as script, i (i)}
                       {@const origin = $apiServers.find((s) => s.id === script.origin)?.name}
                       <li class="flex items-center gap-1">
                         <button
@@ -600,10 +625,20 @@
                             scriptsOpen = false;
                           }}
                         >
-                          <span class="block truncate font-medium">{script.name}</span>
-                          {#if origin}
-                            <span class="block truncate text-[10px] text-faint">{origin}</span>
-                          {/if}
+                          <div class="flex items-baseline gap-2">
+                            <span class="min-w-0 truncate font-medium">{script.name}</span>
+                            {#if origin}
+                              <!-- The importing server — the tab this script rides —
+                                   as the snippets screen shows it. -->
+                              <span class="ml-auto shrink-0 text-[10px] text-faint">{origin}</span>
+                            {/if}
+                          </div>
+                          <!-- The SQL itself, two clamped lines: enough to tell
+                               same-named rows apart, which is the point of the
+                               preview; the hover title carries it whole. -->
+                          <span class="mt-0.5 line-clamp-2 whitespace-pre-line font-mono text-xs text-muted">
+                            {script.content}
+                          </span>
                         </button>
                         {#if deletingScript === i}
                           <button
@@ -627,6 +662,7 @@
                       </li>
                     {/each}
                   </ul>
+                  {/if}
                 {/if}
               </div>
             {/if}
